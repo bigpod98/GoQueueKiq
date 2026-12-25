@@ -34,7 +34,10 @@ jobs:
         run: python3 scripts/test-test-redis.py
 
       - name: Check formatting, vet, test, and build
-        run: make check
+        run: |
+          # Checkout's temporary Git config does not persist in the job container.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make check
 
       - name: Run the Redis conformance suite
         env:
