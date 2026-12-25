@@ -1,0 +1,8 @@
+.git
+build
+.env
+.env.*
+*.local
+.kiq-dev
+**/credentials.json
+**/credentials.*.json

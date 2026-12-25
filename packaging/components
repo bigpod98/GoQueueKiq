@@ -1,0 +1,7 @@
+/out/kiq: go1.25.14
+/out/kiqd: go1.25.14
+dep github.com/cespare/xxhash/v2 v2.3.0
+dep github.com/redis/go-redis/v9 v9.22.0
+dep go.uber.org/atomic v1.11.0
+dep golang.org/x/sys v0.30.0
+ca-certificates 20230311+deb12u1

@@ -1,0 +1,13 @@
+/build/
+.env
+.env.*
+!.env.example
+*.local
+*.log
+.DS_Store
+.idea/
+.vscode/
+/.kiq-dev/
+credentials.json
+credentials.*.json
+!/configs/credentials.example.json
