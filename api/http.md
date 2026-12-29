@@ -91,7 +91,9 @@ hash. Restart kiqd to apply changes.
 ```
 
 IDs follow the name rule below and are recorded as the lease holder
-(`workerId`). Tokens are at least 32 characters.
+(`workerId`). Tokens are at least 32 characters. In [mixed deployments](../docs/design.md#deployment-modes),
+`workerId` can also identify an embedded worker. Its ID is set by the
+trusted application.
 
 | Role | Grants |
 | ---- | ------ |
@@ -552,12 +554,12 @@ names remain in listings and metrics, so keep queue names bounded.
   read at the same instant.
 - `GET /v1/queues/{name}` (admin, queue in scope) returns the queue.
 - `POST /v1/queues/{name}/pause` with `{}` (admin, queue in scope) stops
-  every kiqd replica sharing the backend from leasing the queue's jobs and
-  returns the queue with `paused: true`. A fetch listing the queue skips it
-  and still claims from its other queues; one listing only paused queues
-  waits as if they were empty and returns 204. Jobs and leases are
-  untouched: active jobs keep heartbeating and report complete, fail, or
-  defer as usual, and observe cancellation. Enqueue, read, list, cancel,
+  new claims on every engine sharing the backend, including embedded
+  engines, and returns the queue with `paused: true`. A fetch listing the
+  queue skips it and still claims from its other queues. A fetch listing
+  only paused queues waits as if they were empty and returns 204. Active
+  jobs keep their leases, continue heartbeating, and observe cancellation.
+  They can still complete, fail or defer. Enqueue, read, list, cancel,
   retry, and delete keep working, and scheduled, retrying, and deferred
   jobs still become `pending` when due. Pausing a paused queue changes
   nothing and keeps the first `pausedAt`.
@@ -596,7 +598,7 @@ expires by itself.
   "labels", "concurrency", "active", "lastSeen" }] }` for worker instances that fetched
   or successfully heartbeated in the last 5 minutes (inclusive). `lastSeen`
   is the latest of those activities. `active` counts jobs in the `active`
-  state held by that credential and instance, including expired leases
+  state held by that worker ID and instance, including expired leases
   awaiting maintenance; completion, failure, deferral, and lease expiry
   remove jobs from that count when they leave `active`.
 - `GET /metrics` (metrics): Prometheus text with `kiq_jobs{state}`,

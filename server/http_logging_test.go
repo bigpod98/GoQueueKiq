@@ -181,3 +181,49 @@ func TestCancelledFetchPresenceLogging(t *testing.T) {
 		t.Fatalf("expected cancellation logged as backend failure: %s", &logs)
 	}
 }
+
+type failingClaimBackend struct {
+	backend.Backend
+	leaseID string
+}
+
+func (b *failingClaimBackend) Claim(_ context.Context, claim backend.Claim) (kiq.Job, bool, error) {
+	b.leaseID = claim.LeaseID
+	return kiq.Job{}, false, fmt.Errorf("claim %s failed: %w", claim.LeaseID, backend.ErrOperationExpired)
+}
+
+func TestClaimFailureRedactsGeneratedLease(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	store := &failingClaimBackend{Backend: memory.New()}
+	engine := NewEngine(Config{Backend: store, Log: logger})
+	defer engine.StopFetching()
+	request := kiq.FetchRequest{Queues: []string{"q"}}
+	_, err := engine.Fetch(t.Context(), "worker", request)
+	if !errors.Is(err, backend.ErrOperationExpired) || strings.Contains(err.Error(), store.leaseID) {
+		t.Fatal("claim error lost classification or revealed a lease ID")
+	}
+
+	checkLog := func() {
+		t.Helper()
+		if strings.Contains(logs.String(), store.leaseID) || !strings.Contains(logs.String(), "claim [redacted] failed: operation replay window expired") {
+			t.Fatal("missing or unredacted claim diagnostic")
+		}
+		logs.Reset()
+	}
+	c, err := NewLocalClient(engine, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Fetch(t.Context(), request); err == nil || strings.Contains(err.Error(), store.leaseID) {
+		t.Fatal("missing or unredacted local error")
+	}
+	checkLog()
+	credentials, token := loggingCredentials(t)
+	r := httptest.NewRequest(http.MethodPost, "/v1/fetch", strings.NewReader(`{"queues":["q"]}`))
+	r.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	NewHandler(engine, credentials, logger).ServeHTTP(response, r)
+	assertUnavailable(t, response)
+	checkLog()
+}

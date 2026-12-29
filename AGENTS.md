@@ -2,9 +2,9 @@
 
 - Read `docs/design.md` before changing semantics and keep `api/http.md`
   current with every route, field, or error code change.
-- Workers and producers talk to kiqd over HTTP only. Do not give clients
-  direct backend access; external workers must need only outbound
-  connections.
+- Trusted workers and producers may embed the engine via server.LocalClient.
+  Keep all queue policy in the engine. Remote clients use kiqd over HTTP
+  only; external workers must need only outbound connections.
 - Backends hold no policy: the engine (`server/engine.go`) supplies IDs,
   times, deadlines, and retry decisions. Every backend must pass
   `backend/backendtest`; extend that suite when adding backend behavior and

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -399,4 +400,42 @@ func TestMigrationCleansStaleStateIndexes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Hold the first layout read in flight without a live Redis server.
+type blockedLayoutReader struct {
+	redis.UniversalClient
+	started chan struct{}
+	release chan struct{}
+}
+
+func (r blockedLayoutReader) Get(ctx context.Context, key string) *redis.StringCmd {
+	close(r.started)
+	<-r.release
+	return redis.NewStringResult(layoutVersion, nil)
+}
+
+func TestLayoutWaitRespectsContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := blockedLayoutReader{started: make(chan struct{}), release: make(chan struct{})}
+		b := New(r, Options{})
+		done := make(chan error, 1)
+		go func() { done <- b.ensureLayout(t.Context()) }()
+		<-r.started
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		// A delayed release bounds the test even if a waiter ignores its deadline.
+		release := time.AfterFunc(time.Minute, func() { close(r.release) })
+		err := b.ensureLayout(ctx)
+		if !release.Stop() {
+			t.Fatal("waiter blocked until another request finished migration")
+		}
+		close(r.release)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("waiting for migration: %v", err)
+		}
+		if err := <-done; err != nil || !b.layoutReady.Load() {
+			t.Fatalf("waiter interrupted migration: %v", err)
+		}
+	})
 }

@@ -6,7 +6,7 @@ IMAGE_TAG ?= dev
 VERSION ?= dev
 
 help:
-	@echo "build        Build kiqd, kiq, and the example worker into build/"
+	@echo "build        Build kiqd, kiq, and the examples into build/"
 	@echo "check        Check formatting, vet, run unit tests, and build (also for Windows)"
 	@echo "test         Run tests that need no external services"
 	@echo "test-redis   Run the backend conformance suite against disposable Redis"

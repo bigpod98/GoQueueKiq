@@ -33,7 +33,7 @@ Commands:
   delete JOB_ID         Delete a finished job (admin)
   queues                Summarize queues, including whether each is paused (admin)
   queue QUEUE           Summarize one queue, including whether it is paused (admin)
-  pause QUEUE           Stop new claims from a queue on every kiqd replica (admin)
+  pause QUEUE           Stop new claims from a queue on every engine (admin)
   resume QUEUE          Let workers claim a paused queue's jobs again (admin)
   stats                 Show job counts by state, quarantine count and lifetime totals (admin)
   workers               List recently seen workers (admin)

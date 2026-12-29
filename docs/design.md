@@ -4,6 +4,78 @@ GoQueueKiq is a background job system for Go, modelled on Sidekiq. It supports
 jobs that run for hours on external workers, including Windows hosts with
 outbound connections only.
 
+## Deployment modes
+
+A producer or worker can use a trusted in-process engine, an authenticated
+kiqd gateway, or share queues with clients using the other mode.
+
+```
+trusted producer → LocalClient → Engine ─┐
+trusted worker   → LocalClient → Engine ─┼─ Redis
+remote clients   → HTTPS → kiqd → Engine ┘
+```
+
+**Embedded.** Construct a `server.Engine` with a backend and pass it to
+`server.NewLocalClient(engine, workerID)`. The client calls Go methods
+directly. It opens no listener and uses no bearer token. It has unrestricted
+producer, worker and operator access to **every queue** in the backend.
+Only embed it in processes trusted with storage access and the engine clock.
+The worker ID must satisfy `kiq.ValidName` even for producer-only clients.
+It identifies the lease holder and worker presence. It provides no
+authentication. Allocate IDs separately from HTTP credential IDs and other
+worker groups. Use distinct instances for processes sharing an ID.
+
+**HTTP.** Use `client.New` for remote workers and producers, or whenever
+roles and queue restrictions are needed. Only the gateway needs storage
+access on their behalf. The CLI, HTTP health checks and Prometheus endpoint
+require a running HTTP handler. Embedding the client alone exposes none.
+
+**Shared storage.** Each process opens its own Redis connection to the same
+database and prefix. In-memory callers must share one backend object in one
+process. Use compatible versions, synchronized [replica clocks](#replica-clocks)
+and consistent retention, worker TTL and payload limits across all engines.
+These requirements apply to producer-only processes too. Keep HTTP response
+limits large enough for jobs written locally. Migrations and rollback must
+account for every embedded process as well as kiqd. Local enqueue and resume
+wake waiters on the same engine. Other engines poll within one second.
+
+**Maintenance and shutdown.** Run `engine.Run(ctx)` in a goroutine on at
+least one long-lived engine per store. Each kiqd already does this. Multiple
+loops on separate engines are safe. Without ticks, scheduled work, retries
+and deferrals stay delayed, expired leases go unrecovered and cleanup stops.
+Constructing a client and calling `worker.Run` start no maintenance. Cancel
+the worker context to stop fetching and let it drain. If sharing an engine
+with an HTTP handler, cancel the worker context before calling
+`Engine.StopFetching` for HTTP shutdown. Keep the backend open
+until workers, producers and maintenance have all returned. Allow time for
+in-flight Redis socket reads during shutdown (see [topology](#topology)).
+The application owns cancellation, joining the goroutines and closing the
+backend. See the [example](../examples/embedded/main.go).
+
+**Go API.** `worker.Options.Client` now has interface type `worker.Client`.
+Existing assignments of `*client.Client` still work. Code that reads the
+field to call producer or admin methods should retain the original client
+separately. Both clients support the same job, lease and operator calls.
+Local calls use engine validation on Go values, without HTTP body, encoding
+or response size limits. Use valid UTF-8 and JSON. HTTP can compact JSON
+and escape characters such as `<` in strings. Compare decoded argument
+values across modes, since the raw bytes of `Job.Args` can differ.
+
+Only fetch returns a lease ID. The client applies a 30-second context
+timeout plus the fetch wait, subject to earlier caller deadlines and
+[backend I/O limits](#topology).
+The worker uses the same conservative monotonic lease budget in both modes.
+Engine failures map to the same `client.Error` codes and retry classification.
+Set `server.Config.Log` to capture unexpected backend failures. The engine
+logs the operation name and diagnostic with the lease ID redacted. By
+default it discards logs. Successful local pause and resume requests log the
+queue and caller-supplied worker ID. That ID is unauthenticated.
+Caller cancellation and deadlines remain context errors. Interrupting local
+fetches with `Engine.StopFetching` returns `context.Canceled` and permanently
+stops that engine from fetching. If the worker's own context is still live,
+`worker.Run` drains and returns an error wrapping `context.Canceled`.
+Delivery and settlement rules are unchanged.
+
 ## Components
 
 ```
@@ -14,7 +86,7 @@ producer (e.g. a media API) ─────HTTP──┐                   ┌�
                        kiq CLI ──HTTP──┘                   └── Prometheus (/metrics)
 ```
 
-- **kiqd** (`cmd/kiqd`, `server`) is the only process that talks to storage.
+- **kiqd** (`cmd/kiqd`, `server`) hosts an engine for HTTP clients.
   It serves the [HTTP API](../api/http.md), authenticates every caller,
   applies queue policy, and runs maintenance ticks. Run several replicas
   against one Redis for availability; storage transitions need no leader,
@@ -28,10 +100,8 @@ producer (e.g. a media API) ─────HTTP──┐                   ┌�
   concurrency, heartbeats, and reports outcomes.
 - **kiq** (`cmd/kiq`) is the operator CLI.
 
-Unlike Sidekiq, workers and producers never connect to Redis. That keeps
-Redis private, lets external workers use only outbound HTTPS, scopes every
-credential to roles and queues, and keeps the storage behind a replaceable
-interface.
+The sections below use kiqd as the HTTP deployment example. The same
+engine policies and backend semantics apply to embedded clients.
 
 ## Kept from Sidekiq
 
@@ -348,7 +418,7 @@ must stop work and further outcome reporting on either `not_found` or genuine
 
 ### Replica clocks
 
-Every kiqd replica, including replicas running maintenance, must use a
+Every engine, including embedded instances running maintenance, must use a
 synchronized wall clock, for example maintained by NTP. The engine supplies
 UTC times at millisecond precision; Redis does not supply an authoritative
 clock and atomic scripts do not reconcile clocks between replicas. A fast
@@ -374,12 +444,14 @@ A maintenance tick on a replica 27 hours fast can put the shared
 Even after that replica stops, correctly timed enqueues and fetches can
 return 503 `unavailable` while `/readyz` still succeeds.
 
-1. **Confirm the cause.** Look for `request failed` in kiqd logs with
-   `error="operation replay window expired"` on `POST /v1/jobs` or
-   `POST /v1/fetch`. An isolated delayed operation can also produce this
+1. **Confirm the cause.** Look for `request failed` with
+   `error="operation replay window expired"`. Check kiqd logs for
+   `POST /v1/jobs` or `POST /v1/fetch`, or the embedded engine's
+   `Config.Log` for `operation=Enqueue` or `operation=Fetch`.
+   An isolated delayed operation can also produce this
    error. Have a Redis operator run `GET {kiq}:replay:before` on the primary,
    substituting the configured prefix. Compare the Unix milliseconds with
-   trusted UTC and the clock on every kiqd host.
+   trusted UTC and the clock on every engine host.
 2. **Fence all affected replicas.** Hold new enqueues and fetches. Stop
    every replica with a skewed or unverified clock and prevent restarts
    until synchronization is stable. Removing a replica from the load
@@ -488,7 +560,7 @@ The Go worker defaults its long poll to half the lease duration (rounded
 down to whole seconds), capped at 30 seconds: a 15-second lease waits at
 most 7 seconds by default. Explicit waits must be shorter than the lease
 duration. This leaves budget for late arrivals; arbitrary response delay
-can still exhaust it, and discarded claims recover by normal expiry. Worker wall clocks need not be
+can still exhaust it, and discarded claims recover by normal expiry. HTTP-only worker clocks need not be
 synchronized with kiqd; the kiqd replicas themselves still require the
 synchronization described above.
 
@@ -664,7 +736,7 @@ status 0 after draining jobs.
 
 An administrator pauses a queue with `POST /v1/queues/{name}/pause` (`kiq
 pause`) and resumes it with `.../resume` (`kiq resume`). The pause is a
-backend record, so every kiqd replica sharing the storage obeys it at once
+backend record, so every engine sharing the storage obeys it at once
 and it survives kiqd restarts with Redis; it holds until resumed and never
 expires. The engine supplies the pause time; the backend holds no policy
 beyond refusing to lease.
@@ -710,10 +782,10 @@ metric series, so reuse a bounded set of queue names.
 A long poll waiting on a paused queue behaves as if it were empty. Resume
 wakes long polls on the replica that served it immediately; other
 replicas claim within their one-second poll interval. Queue pause is
-unrelated to `Engine.StopFetching`, which permanently ends one kiqd's
+unrelated to `Engine.StopFetching`, which permanently ends one engine's
 fetches during shutdown, and to worker shutdown, which stops one worker.
 
-kiqd replicas from before queue pause do not check it and keep leasing
+Engines from before queue pause do not check it and keep leasing
 from paused queues; upgrade every replica before relying on a pause.
 Redis creates the `paused` hash on the first pause.
 
@@ -810,7 +882,8 @@ HEAD handling also follow `http.ServeMux`.
 
 ## Worker presence
 
-A worker instance is identified by credential ID and the `instance` supplied
+A worker instance is identified by credential ID (local worker ID when
+embedded) and the `instance` supplied
 at fetch. Fetch records its queues, labels, and concurrency. Applied
 heartbeats refresh that instance's last-seen time atomically with the lease
 extension, without replacing its description. Each active lease preserves
@@ -988,8 +1061,10 @@ before writing. If a job's stored requirements alone exceed 64 KiB, the
 migrator quarantines it by length and preserves the original bytes for inspection.
 If its original requirement signature is unknown, the next claim to encounter
 its ready entry removes it using the signature in the queue head.
-Initialization can require many bounded calls; steady-state transitions and quarantine never
-scan queues or the keyspace. A shared guard runs migration before every
+Callers waiting for another migration on the same backend can cancel
+their wait without stopping that migration. Initialization can require many
+bounded calls. Steady-state transitions and quarantine never scan queues
+or the keyspace. A shared guard runs migration before every
 normal script entry point, including enqueue, heartbeat, reports, cancel,
 retry, and delete, before any transition writes. Only the migration scripts
 bypass it. This preserves legacy queue membership until provenance recovery
@@ -1172,7 +1247,7 @@ A cancel or retry rejected by the quarantine check logs
 `KIQ quarantined`. A failed read can log the name of a malformed field.
 Use read-only checks for diagnosis.
 
-Only a storage operator should inspect Redis. Keep HTTP clients, workers and
+Only a storage operator should inspect Redis. Keep remote workers and
 producers on the HTTP API. With the default prefix, use these read-only
 commands to inspect marked jobs or check a known ID directly.
 
@@ -1255,8 +1330,8 @@ receive every time, ID, deadline, and retry decision from the engine and must
 apply each method atomically with respect to every other caller sharing the
 storage. `Heartbeat` returns `kiq.HeartbeatResponse` so a stale caller
 receives the effective deadline and cancellation flag without a separate
-read. Keep database access inside kiqd so the HTTP contract remains the same
-for producers and workers.
+read. Keep database access inside the backend so both embedded and HTTP
+clients use the same engine policy.
 
 ## Example media processing integration
 

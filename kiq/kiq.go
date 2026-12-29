@@ -157,7 +157,7 @@ type Lease struct {
 	LeaseID          string    `json:"leaseId"`
 	Deadline         time.Time `json:"deadline"`
 	HeartbeatSeconds int       `json:"heartbeatSeconds"`
-	// LocalDeadline is set by the HTTP client from its monotonic fetch send
+	// LocalDeadline is set by the client from its monotonic fetch start
 	// time. It includes long-poll and response latency; never serialized.
 	LocalDeadline time.Time `json:"-"`
 }

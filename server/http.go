@@ -147,33 +147,12 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 // fault writes the response for an engine or backend error.
 func (h *Handler) fault(w http.ResponseWriter, r *http.Request, err error) {
-	var invalidError *InvalidError
-	switch {
-	case errors.As(err, &invalidError):
-		writeError(w, http.StatusBadRequest, kiq.CodeInvalidRequest, invalidError.Reason)
-	case errors.Is(err, backend.ErrNotFound):
-		writeError(w, http.StatusNotFound, kiq.CodeNotFound, "")
-	case errors.Is(err, backend.ErrLeaseLost):
-		writeError(w, http.StatusConflict, kiq.CodeLeaseLost, "")
-	case errors.Is(err, backend.ErrCancellationRequested):
-		writeError(w, http.StatusConflict, kiq.CodeCancellationRequested, "")
-	case errors.Is(err, backend.ErrNotTerminal):
-		writeError(w, http.StatusConflict, kiq.CodeNotTerminal, "")
-	case errors.Is(err, backend.ErrNotRetryable):
-		writeError(w, http.StatusConflict, kiq.CodeNotRetryable, "")
-	case errors.Is(err, backend.ErrUniqueConflict):
-		writeError(w, http.StatusConflict, kiq.CodeUniqueConflict, "")
-	case contextInterrupted(r.Context(), err),
-		r.Pattern == "POST /v1/fetch" && contextInterrupted(h.engine.fetchCtx, err):
-		writeError(w, http.StatusServiceUnavailable, kiq.CodeUnavailable, "")
-	default:
-		message := err.Error()
-		if lease := r.PathValue("lease"); lease != "" {
-			message = strings.ReplaceAll(message, lease, "[redacted]")
-		}
-		h.log.Error("request failed", "route", r.Pattern, "error", message)
-		writeError(w, http.StatusServiceUnavailable, kiq.CodeUnavailable, "")
+	failure := apiError(err)
+	if failure.Code == kiq.CodeUnavailable && !contextInterrupted(r.Context(), err) &&
+		!(r.Pattern == "POST /v1/fetch" && contextInterrupted(h.engine.fetchCtx, err)) {
+		h.log.Error("request failed", "route", r.Pattern, "error", redactLease(err.Error(), r.PathValue("lease")))
 	}
+	writeError(w, failure.Status, failure.Code, failure.Message)
 }
 
 // decode reads a JSON body, rejecting unknown fields and trailing data.

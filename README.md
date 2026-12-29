@@ -3,9 +3,14 @@
 A Sidekiq-style background job system for Go, with support for long-running
 jobs such as media processing.
 
-- **kiqd** keeps jobs in Redis and serves an authenticated HTTP API. Workers
-  and producers never touch Redis, so external workers (including Windows
-  hosts) need only outbound HTTPS.
+Run GoQueueKiq with or without **kiqd**. Both modes can share one Redis
+database and key prefix.
+
+- **Embedded** producers and workers call the Go engine in their own
+  processes. Use this for trusted applications with storage access.
+- **HTTP** producers and workers use kiqd's authenticated API. External
+  workers (including Windows hosts) need only outbound HTTPS. Keep Redis
+  private and give these callers scoped tokens.
 - **worker** runs typed Go handlers with bounded concurrency, leases and
   heartbeats, progress reporting, cancellation, timeouts, and graceful
   shutdown.
@@ -29,7 +34,7 @@ to add the Go client and worker to your project or
 
 ## Quick start
 
-Use Git, Make, Go 1.25+ and three POSIX shell terminals. While the repository is
+Use Git and Go 1.25 or newer. While the repository is
 private, configure your Git credential helper for GitHub read access.
 
 ```sh
@@ -37,7 +42,57 @@ git clone https://github.com/bigpod98/GoQueueKiq.git
 cd GoQueueKiq
 ```
 
-Run each session from the checkout root. This example needs no Redis.
+### Without kiqd
+
+Run a scheduled job in one process with in-memory storage.
+
+```sh
+go run ./examples/embedded
+```
+
+Look for `Hello, GoQueueKiq!` and a job ID followed by `completed`. The
+[example](examples/embedded/main.go) runs maintenance, drains the worker,
+and closes the backend. No listener or token is needed.
+
+For separate processes, open the same Redis database and prefix in each
+one. The following setup belongs inside a function returning an error.
+
+```go
+store, err := redisbackend.Open(os.Getenv("KIQ_REDIS_URL"), redisbackend.Options{})
+if err != nil {
+    return err
+}
+defer store.Close()
+engine := server.NewEngine(server.Config{Backend: store, Log: slog.Default()})
+c, err := server.NewLocalClient(engine, "media-processor")
+if err != nil {
+    return err
+}
+```
+
+Use `c` for [enqueueing](#enqueueing) or as `worker.Options.Client` below.
+**Run maintenance in at least one process** on this storage. For example,
+in each worker process, after registering handlers, run the following.
+
+```go
+maintenance, cancel := context.WithCancel(context.Background())
+var wg sync.WaitGroup
+wg.Go(func() { engine.Run(maintenance) })
+err = w.Run(ctx) // drains when the application cancels ctx
+cancel()
+wg.Wait()
+return err
+```
+
+A producer can leave maintenance to the workers. A kiqd replica on the same
+storage also runs maintenance and can serve remote callers, the CLI and
+metrics. See [deployment modes](docs/design.md#deployment-modes) for trust,
+clock and configuration requirements.
+
+### With kiqd
+
+Use Make and three POSIX shell terminals. Run each session from the
+checkout root. This example needs no Redis.
 
 **Terminal 1** — Start the in-memory server and wait for `kiqd listening`.
 
@@ -82,6 +137,10 @@ starting again. The launcher refuses to overwrite an existing session.
 
 ## Writing a worker
 
+For HTTP, create `c` with `client.New` as shown. For embedded mode, use
+the local client and maintenance lifecycle above. Both use the same
+handler registration and worker options.
+
 ```go
 c, err := client.New("https://kiq.example.com", os.Getenv("KIQ_TOKEN"), client.Options{})
 w, err := worker.New(worker.Options{
@@ -111,7 +170,7 @@ workers, see [lease sizing](docs/design.md#sizing-leases-for-external-workers).
 ## Enqueueing
 
 ```go
-response, err := c.EnqueueJSON(ctx, "media.preview", "media.preview", PreviewArgs{AssetID: id},
+response, err := c.EnqueueJSON(ctx, "default", "media.preview", PreviewArgs{AssetID: id},
 	kiq.EnqueueRequest{UniqueKey: "preview:" + id, MaxAttempts: 5})
 ```
 
@@ -132,7 +191,7 @@ The container image (`make image`) runs kiqd as an unprivileged user on port
 
 ## Pausing a queue for maintenance
 
-An admin credential can pause one queue cluster-wide: no kiqd replica leases
+An admin credential can pause one queue cluster-wide: no engine leases
 its jobs until it is resumed, while running jobs finish normally and
 producers keep enqueueing. The pause is stored in Redis, so it survives
 kiqd restarts.

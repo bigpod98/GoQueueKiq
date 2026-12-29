@@ -2,7 +2,6 @@ package client
 
 import (
 	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,27 +9,13 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/bigpod98/GoQueueKiq/internal/clientutil"
 	"github.com/bigpod98/GoQueueKiq/kiq"
 )
 
 // ErrProtocol means a successful HTTP response did not satisfy the endpoint's
 // contract. It cannot prove a renewal or settlement and is not temporary.
 var ErrProtocol = errors.New("invalid kiqd response")
-
-func validID(id string, size int) bool {
-	if len(id) != size {
-		return false
-	}
-	_, err := hex.DecodeString(id)
-	return err == nil
-}
-
-func validateJob(job kiq.Job) error {
-	if !validID(job.ID, 32) || !kiq.ValidName(job.Queue) || !kiq.ValidName(job.Type) || !job.State.Valid() {
-		return errors.New("missing or invalid job identity or state")
-	}
-	return nil
-}
 
 // Stats has already been decoded into a struct. Read its top-level keys in
 // order because a map would silently discard repeated quarantine counts.
@@ -111,12 +96,7 @@ func validateResponse(data []byte, out any, status int, method, path string) err
 		if err := require("job", "leaseId", "deadline", "heartbeatSeconds"); err != nil {
 			return err
 		}
-		if err := validateJob(value.Job); err != nil {
-			return err
-		}
-		if value.Job.State != kiq.StateActive || !validID(value.LeaseID, 64) || value.Deadline.IsZero() || value.HeartbeatSeconds <= 0 || value.HeartbeatSeconds > kiq.MaxLeaseSeconds/4 {
-			return errors.New("invalid lease fields")
-		}
+		return clientutil.ValidateLease(value)
 	case *kiq.HeartbeatResponse:
 		if err := require("deadline", "cancel"); err != nil {
 			return err
@@ -144,9 +124,9 @@ func validateResponse(data []byte, out any, status int, method, path string) err
 		if value.Created != (status == http.StatusCreated) {
 			return errors.New("created disagrees with HTTP status")
 		}
-		return validateJob(value.Job)
+		return clientutil.ValidateJob(value.Job)
 	case *kiq.Job:
-		if err := validateJob(*value); err != nil {
+		if err := clientutil.ValidateJob(*value); err != nil {
 			return err
 		}
 		if strings.HasPrefix(path, "/v1/jobs/") && path != "/v1/jobs/by-unique-key" {
@@ -164,7 +144,7 @@ func validateResponse(data []byte, out any, status int, method, path string) err
 			return err
 		}
 		for _, job := range value.Jobs {
-			if err := validateJob(job); err != nil {
+			if err := clientutil.ValidateJob(job); err != nil {
 				return err
 			}
 		}
