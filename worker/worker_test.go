@@ -249,3 +249,18 @@ func TestRetryAndDeferDelays(t *testing.T) {
 		t.Fatalf("shutdown must retain explicit immediate retry: %+v", retry)
 	}
 }
+
+func TestHandlerTextUsesValidUTF8(t *testing.T) {
+	// Invalid bytes in handler output are replaced individually by the HTTP
+	// encoder. Embedded reports must also pass the engine's UTF-8 validation.
+	const raw = "bad\xff\xfe"
+	const want = "bad\ufffd\ufffd"
+	if got := failure(t.Context(), errors.New(raw)).Message; got != want {
+		t.Fatalf("failure message = %q", got)
+	}
+	job := &Job{}
+	job.Progress(0.5, raw)
+	if got := job.heartbeatRequest(15).Message; got != want {
+		t.Fatalf("progress message = %q", got)
+	}
+}

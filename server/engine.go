@@ -1,7 +1,6 @@
-// Package server implements kiqd: the engine that applies queue policy on
-// top of a storage backend, and the authenticated HTTP API (api/http.md)
-// through which producers and workers use it. Workers never reach the
-// backend directly, so external hosts need only outbound HTTPS to kiqd.
+// Package server provides the queue engine, a trusted in-process client
+// and the authenticated HTTP API served by kiqd. Both clients use the same
+// engine policy and storage transitions.
 package server
 
 import (
@@ -12,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -208,6 +208,23 @@ func validateFetch(request kiq.FetchRequest) error {
 	return nil
 }
 
+func redactLease(message, leaseID string) string {
+	if leaseID != "" {
+		message = strings.ReplaceAll(message, leaseID, "[redacted]")
+	}
+	return message
+}
+
+// A failed claim can include its generated credential in a storage
+// diagnostic. Keep errors.Is/As working without printing the credential.
+type claimError struct {
+	message string
+	cause   error
+}
+
+func (e *claimError) Error() string { return e.message }
+func (e *claimError) Unwrap() error { return e.cause }
+
 // Fetch claims a job for the worker, long-polling up to WaitSeconds. It
 // returns nil when no job became ready in time.
 func (e *Engine) Fetch(ctx context.Context, workerID string, request kiq.FetchRequest) (*kiq.Lease, error) {
@@ -234,6 +251,14 @@ func (e *Engine) Fetch(ctx context.Context, workerID string, request kiq.FetchRe
 	}
 	waitUntil := time.Now().Add(time.Duration(request.WaitSeconds) * time.Second)
 	for {
+		// Cancellation can race with a wake-up or arrive during presence
+		// recording. A nonblocking backend may ignore the context.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := e.fetchCtx.Err(); err != nil {
+			return nil, err
+		}
 		woken := e.woken()
 		now := e.clock()
 		claim := backend.Claim{
@@ -242,6 +267,11 @@ func (e *Engine) Fetch(ctx context.Context, workerID string, request kiq.FetchRe
 		}
 		job, ok, err := e.backend.Claim(ctx, claim)
 		if err != nil {
+			// Neither client receives the lease ID when a claim fails.
+			diagnostic := err.Error()
+			if message := redactLease(diagnostic, claim.LeaseID); message != diagnostic {
+				return nil, &claimError{message: message, cause: err}
+			}
 			return nil, err
 		}
 		if ok {

@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -60,7 +59,7 @@ type Backend struct {
 	route   []string
 	scripts map[string]*redis.Script
 
-	layoutMu    sync.Mutex
+	layoutLock  chan struct{}
 	layoutReady atomic.Bool
 }
 
@@ -73,7 +72,10 @@ var _ backend.Backend = (*Backend)(nil)
 // use deadlines to bound operations.
 func New(client redis.UniversalClient, options Options) *Backend {
 	prefix := cmp.Or(options.Prefix, DefaultPrefix)
-	b := &Backend{client: client, prefix: prefix, route: []string{prefix + "queues"}, scripts: map[string]*redis.Script{}}
+	b := &Backend{
+		client: client, prefix: prefix, route: []string{prefix + "queues"},
+		scripts: map[string]*redis.Script{}, layoutLock: make(chan struct{}, 1),
+	}
 	for name, body := range map[string]string{
 		"enqueue": enqueueScript, "claim": claimScript, "heartbeat": heartbeatScript, "complete": completeScript,
 		"fail": failScript, "defer": deferScript, "cancel": cancelScript, "retry": retryScript, "lookup": lookupScript,
@@ -167,8 +169,17 @@ func (b *Backend) ensureLayout(ctx context.Context) error {
 	if b.layoutReady.Load() {
 		return nil
 	}
-	b.layoutMu.Lock()
-	defer b.layoutMu.Unlock()
+	// A migration can span many Redis calls. Waiters must be able to
+	// abandon their own requests without interrupting the migrator.
+	select {
+	case b.layoutLock <- struct{}{}:
+		defer func() { <-b.layoutLock }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if b.layoutReady.Load() {
 		return nil
 	}

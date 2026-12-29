@@ -23,7 +23,9 @@ go list -m github.com/bigpod98/GoQueueKiq
 
 When updating an existing application, change all GoQueueKiq imports together
 and run `go mod tidy` and your tests. Go treats different module paths as
-distinct packages. Producers and workers still use the same [HTTP API](../api/http.md).
+distinct packages. Remote producers and workers still use the same
+[HTTP API](../api/http.md). Trusted processes can also
+[embed the engine](design.md#deployment-modes).
 Consult the [design](design.md) for storage layout and upgrade requirements
 before changing the server version.
 

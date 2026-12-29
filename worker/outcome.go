@@ -112,10 +112,15 @@ func seconds(delay time.Duration) int {
 }
 
 func truncate(message string) string {
-	if utf8.RuneCountInString(message) <= 1000 {
+	// Match encoding/json for handler text containing invalid UTF-8 bytes.
+	if utf8.ValidString(message) && utf8.RuneCountInString(message) <= 1000 {
 		return message
 	}
-	return string([]rune(message)[:999]) + "…"
+	runes := []rune(message)
+	if len(runes) <= 1000 {
+		return string(runes)
+	}
+	return string(runes[:999]) + "…"
 }
 
 // failure converts a handler's result into a report. Messages are visible

@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bigpod98/GoQueueKiq/internal/clientutil"
 	"github.com/bigpod98/GoQueueKiq/kiq"
 )
 
@@ -64,7 +65,7 @@ func Temporary(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
-	var local *localRequestError
+	var local *clientutil.RequestError
 	if errors.As(err, &local) {
 		return false
 	}
@@ -82,12 +83,6 @@ func Temporary(err error) bool {
 type transportError struct{ error }
 
 func (e *transportError) Unwrap() error { return e.error }
-
-// localRequestError preserves the cause of a failure building a request while
-// marking it permanent, including errors returned by an argument marshaler.
-type localRequestError struct{ error }
-
-func (e *localRequestError) Unwrap() error { return e.error }
 
 // Options configures a client.
 type Options struct {
@@ -140,7 +135,7 @@ func New(baseURL, token string, options Options) (*Client, error) {
 	}
 	timeout := options.RequestTimeout
 	if timeout <= 0 {
-		timeout = 30 * time.Second
+		timeout = clientutil.RequestTimeout
 	}
 	limit := options.MaxResponseBytes
 	if limit <= 0 {
@@ -195,7 +190,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return 0, &localRequestError{err}
+			return 0, &clientutil.RequestError{Err: err}
 		}
 		reader = bytes.NewReader(encoded)
 	}
@@ -205,7 +200,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
-		return 0, &localRequestError{safeRequestError(method, path, err)}
+		return 0, &clientutil.RequestError{Err: safeRequestError(method, path, err)}
 	}
 	request.Header.Set("Authorization", "Bearer "+c.token)
 	request.Header.Set("Accept", "application/json")
@@ -268,7 +263,7 @@ func (c *Client) Enqueue(ctx context.Context, request kiq.EnqueueRequest) (kiq.E
 	var response kiq.EnqueueResponse
 	// json.Marshal would silently change an invalid key before transmission.
 	if !utf8.ValidString(request.UniqueKey) {
-		return response, &localRequestError{errors.New("uniqueKey must be valid UTF-8")}
+		return response, &clientutil.RequestError{Err: errors.New("uniqueKey must be valid UTF-8")}
 	}
 	_, err := c.do(ctx, http.MethodPost, "/v1/jobs", nil, request, &response, 0, http.StatusOK, http.StatusCreated)
 	return response, err
@@ -276,12 +271,11 @@ func (c *Client) Enqueue(ctx context.Context, request kiq.EnqueueRequest) (kiq.E
 
 // EnqueueJSON marshals args and enqueues the job.
 func (c *Client) EnqueueJSON(ctx context.Context, queue, jobType string, args any, options kiq.EnqueueRequest) (kiq.EnqueueResponse, error) {
-	encoded, err := json.Marshal(args)
+	request, err := clientutil.JSONRequest(queue, jobType, args, options)
 	if err != nil {
-		return kiq.EnqueueResponse{}, &localRequestError{err}
+		return kiq.EnqueueResponse{}, err
 	}
-	options.Queue, options.Type, options.Args = queue, jobType, encoded
-	return c.Enqueue(ctx, options)
+	return c.Enqueue(ctx, request)
 }
 
 // Get returns a job.
@@ -353,12 +347,7 @@ func (c *Client) Fetch(ctx context.Context, request kiq.FetchRequest) (*kiq.Leas
 	if err != nil || status == http.StatusNoContent {
 		return nil, err
 	}
-	duration := request.LeaseSeconds
-	if duration == 0 {
-		duration = kiq.DefaultLeaseSeconds
-	}
-	lease.LocalDeadline = sent.Add(time.Duration(duration)*time.Second - time.Millisecond)
-	lease.Job.LeaseID = lease.LeaseID
+	clientutil.BindLease(&lease, sent, request)
 	return &lease, nil
 }
 

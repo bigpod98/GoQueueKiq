@@ -1,4 +1,4 @@
-// Package worker runs job handlers against kiqd. A Worker long-polls for
+// Package worker runs job handlers over HTTP or in process. A Worker long-polls for
 // jobs with bounded concurrency, heartbeats every lease while its handler
 // runs, cancels the handler's context when the job is cancelled, its lease
 // is lost, it times out, or the worker shuts down, and reports the outcome.
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/bigpod98/GoQueueKiq/client"
+	"github.com/bigpod98/GoQueueKiq/internal/clientutil"
 	"github.com/bigpod98/GoQueueKiq/kiq"
 )
 
@@ -43,9 +44,21 @@ type Queue struct {
 	Weight int
 }
 
+// Client is the lease API used by a Worker. Both *client.Client (HTTP) and
+// *server.LocalClient (embedded) implement it. Implementations must support
+// concurrent calls, set Lease.LocalDeadline from the fetch start time, and
+// preserve client.IsLeaseLost, client.IsCode and client.Temporary semantics.
+type Client interface {
+	Fetch(context.Context, kiq.FetchRequest) (*kiq.Lease, error)
+	Heartbeat(context.Context, string, string, kiq.HeartbeatRequest) (kiq.HeartbeatResponse, error)
+	Complete(context.Context, string, string) error
+	Fail(context.Context, string, string, kiq.FailRequest) (kiq.State, error)
+	Defer(context.Context, string, string, kiq.DeferRequest) (kiq.State, error)
+}
+
 // Options configures a Worker.
 type Options struct {
-	Client *client.Client
+	Client Client
 	Queues []Queue
 	// Labels describe the worker's capabilities; jobs whose requirements
 	// they do not satisfy are left for other workers.
@@ -77,7 +90,8 @@ type Worker struct {
 
 // New creates a worker. Register handlers before calling Run.
 func New(options Options) (*Worker, error) {
-	if options.Client == nil {
+	// An interface containing a nil *client.Client must still be rejected.
+	if clientutil.IsNil(options.Client) {
 		return nil, errors.New("worker: a client is required")
 	}
 	if len(options.Queues) == 0 || len(options.Queues) > kiq.MaxFetchQueues {
@@ -215,6 +229,10 @@ func (w *Worker) Run(ctx context.Context) error {
 		if err != nil || lease == nil {
 			<-slots
 			if err != nil && ctx.Err() == nil {
+				if errors.Is(err, context.Canceled) {
+					runError = fmt.Errorf("worker: fetching stopped: %w", err)
+					break
+				}
 				if !client.Temporary(err) {
 					runError = fmt.Errorf("worker: fetch failed; check credentials, queue permissions and fetch configuration: %w", err)
 					break
