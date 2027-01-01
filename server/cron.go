@@ -63,7 +63,11 @@ type cronRule struct {
 
 func parseCron(expr, zone string) (cronRule, error) {
 	var rule cronRule
-	if len(expr) > 512 || len(zone) > 128 || zone == "" || zone == "Local" {
+	// A system zoneinfo tree can contain machine-specific files and
+	// alternate databases that other engines (including kiqd) don't have.
+	if len(expr) > 512 || len(zone) > 128 || zone == "" || zone == "Local" ||
+		zone == "localtime" || zone == "posixrules" || strings.HasPrefix(zone, "right/") ||
+		strings.HasPrefix(zone, "posix/") || strings.ContainsAny(zone, ".\\") || strings.Contains(zone, "//") {
 		return rule, invalid("invalid cron or timeZone")
 	}
 	parts := strings.Fields(expr)

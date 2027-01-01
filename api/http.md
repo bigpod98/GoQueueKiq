@@ -571,8 +571,10 @@ For a fixed interval, replace both cron fields with `intervalSeconds`.
   larger than the field's full range size. If both day fields differ
   from plain `*`, either can match. Expressions must have an occurrence
   in the next ten years. No seconds, aliases or named months or weekdays.
-- Cron accepts an IANA `timeZone` up to 128 bytes (default `UTC`, no
-  `Local`). Nonexistent local minutes are skipped. A repeated minute
+- Cron accepts an IANA `timeZone` up to 128 bytes (default `UTC`).
+  Host-specific names such as `Local`, `localtime` and `posixrules` and the
+  alternate `posix/` and `right/` trees are rejected.
+  Nonexistent local minutes are skipped. A repeated minute
   gives two distinct occurrences. Intervals take no zone.
 - All three booleans default to false. A tick coalesces overdue runs into
   one enqueue. With `skipMissed` it skips the overdue period when the

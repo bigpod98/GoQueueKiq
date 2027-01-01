@@ -264,6 +264,22 @@ func TestCronOccurrences(t *testing.T) {
 	}
 }
 
+func TestScheduleOmittedArgsWithSmallLimit(t *testing.T) {
+	now := time.Now().UTC()
+	e := server.NewEngine(server.Config{Backend: memory.New(), ArgsLimit: 1, Now: func() time.Time { return now }})
+	req := scheduleRequest()
+	req.Job.Args = nil
+	if _, err := e.RegisterSchedule(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	tickRecurring(t, e, 1)
+	list, err := e.List(t.Context(), backend.ListQuery{State: kiq.StatePending})
+	if err != nil || len(list.Jobs) != 1 || string(list.Jobs[0].Args) != "null" {
+		t.Fatalf("default args: %+v %v", list, err)
+	}
+}
+
 func TestScheduleValidation(t *testing.T) {
 	e := server.NewEngine(server.Config{Backend: memory.New()})
 	for _, expr := range []string{"", "@daily", "1 2 3 4", "* * * * * *", "60 * * * *", "* 24 * * *", "1, * * * *", "0 3 31 2 *", "0 2 * 13 0", "0 * * * 8", "*/0 * * * *", "1/2 * * * *", "0 4-2 * * *", "+1 * * * *", "0 * * * 1-", strings.Repeat("1,", 260) + "2 * * * *"} {
@@ -279,6 +295,9 @@ func TestScheduleValidation(t *testing.T) {
 		func(r *kiq.ScheduleRequest) { r.TimeZone = "UTC" },
 		func(r *kiq.ScheduleRequest) { r.IntervalSeconds = -1 },
 		func(r *kiq.ScheduleRequest) { r.IntervalSeconds, r.Cron, r.TimeZone = 0, "* * * * *", "Local" },
+		func(r *kiq.ScheduleRequest) { r.IntervalSeconds, r.Cron, r.TimeZone = 0, "* * * * *", "localtime" },
+		func(r *kiq.ScheduleRequest) { r.IntervalSeconds, r.Cron, r.TimeZone = 0, "* * * * *", "./localtime" },
+		func(r *kiq.ScheduleRequest) { r.IntervalSeconds, r.Cron, r.TimeZone = 0, "* * * * *", "posixrules" },
 		func(r *kiq.ScheduleRequest) { r.IntervalSeconds, r.Cron, r.TimeZone = 0, "* * * * *", "bad/zone" },
 		func(r *kiq.ScheduleRequest) { r.Job.UniqueKey = "unique" },
 		func(r *kiq.ScheduleRequest) { r.Job.RunAt = new(time.Time) },
