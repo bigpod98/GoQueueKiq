@@ -17,6 +17,7 @@ import (
 
 // nextRun computes the first instant strictly after now. A running interval
 // stays on its original grid even when the tick is late by many periods.
+// Callers supply a nil NextRun for a new grid or a due NextRun (at or before now).
 func nextRun(s kiq.Schedule, now time.Time) (*time.Time, error) {
 	var next time.Time
 	switch {
