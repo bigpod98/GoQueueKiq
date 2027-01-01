@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -202,7 +203,10 @@ func (e *Engine) fire(ctx context.Context, s *backend.ScheduleRecord, now time.T
 	change := backend.ScheduleChange{Name: s.Name, Expected: s.Version, Next: s}
 	s.Version = kiq.NewToken()
 	if automatic {
-		missed := s.SkipMissed && now.Sub(*s.NextRun) >= e.config.TickInterval
+		// A live tick can arrive more than one interval late due to jitter
+		// or a version race. Divide to avoid overflowing long intervals.
+		late := now.Sub(*s.NextRun)
+		missed := s.SkipMissed && late >= 5*time.Second && late/e.config.TickInterval >= 3
 		next, err := nextRun(s.Schedule, now)
 		if err != nil {
 			return false, err
@@ -258,7 +262,7 @@ func (e *Engine) tickSchedules(ctx context.Context, now time.Time) (int, error) 
 			}
 		}
 		if err != nil && !errors.Is(err, backend.ErrScheduleChanged) && firstErr == nil {
-			firstErr = err // a bad template must not block other schedules
+			firstErr = fmt.Errorf("schedule %q: %w", name, err)
 		}
 	}
 	return count, firstErr

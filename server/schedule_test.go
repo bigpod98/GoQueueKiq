@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bigpod98/GoQueueKiq/backend"
@@ -213,8 +214,8 @@ func TestScheduleMissedAndUpdates(t *testing.T) {
 	}
 	req.AllowOverlap, req.SkipMissed = true, true
 	reg()
-	now = start.Add(101 * time.Second)
-	tickRecurring(t, e, 0) // exactly one maintenance interval late
+	now = start.Add(105 * time.Second)
+	tickRecurring(t, e, 0) // exactly at the default grace period
 	if got := reg(); !got.NextRun.Equal(start.Add(110*time.Second)) || got.LastJobID != s.LastJobID {
 		t.Fatalf("skip: %+v", got)
 	}
@@ -387,4 +388,83 @@ func TestScheduleOperatorWinsRace(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSkipMissedGrace(t *testing.T) {
+	due := time.Date(2026, 1, 2, 8, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		name       string
+		tick, late time.Duration
+		want       int
+	}{
+		{"jitter", time.Second, time.Second + time.Millisecond, 1},
+		{"below floor", time.Second, 5*time.Second - time.Millisecond, 1},
+		{"at floor", time.Second, 5 * time.Second, 0},
+		{"below three ticks", 3 * time.Second, 9*time.Second - time.Millisecond, 1},
+		{"at three ticks", 3 * time.Second, 9 * time.Second, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := due.Add(-time.Hour)
+			e := server.NewEngine(server.Config{Backend: memory.New(), TickInterval: test.tick, Now: func() time.Time { return now }})
+			req := scheduleRequest()
+			req.Cron, req.IntervalSeconds, req.SkipMissed = "0 8 * * *", 0, true
+			if _, err := e.RegisterSchedule(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			now = due.Add(-time.Millisecond)
+			tickRecurring(t, e, 0)
+			now = due.Add(test.late)
+			tickRecurring(t, e, test.want)
+			list, err := e.Schedules(t.Context())
+			if err != nil || len(list) != 1 || !list[0].NextRun.Equal(due.AddDate(0, 0, 1)) {
+				t.Fatalf("next run: %+v %v", list, err)
+			}
+		})
+	}
+}
+
+func TestScheduleTickErrorNamesSchedule(t *testing.T) {
+	now := time.Now().UTC()
+	cfg := server.Config{Backend: memory.New(), Now: func() time.Time { return now }}
+	req := scheduleRequest()
+	req.Job.Args = json.RawMessage(`"private"`)
+	if _, err := server.NewEngine(cfg).RegisterSchedule(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ArgsLimit = 1
+	now = now.Add(time.Second)
+	if _, err := server.NewEngine(cfg).Tick(t.Context()); err == nil || !strings.Contains(err.Error(), req.Name) || strings.Contains(err.Error(), "private") {
+		t.Fatalf("want schedule name without payload, got %v", err)
+	}
+}
+
+// A tick just before the first occurrence and one just after the second
+// must not inadvertently coalesce a pair of one-second runs.
+func TestRunOneSecondSchedule(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		e := server.NewEngine(server.Config{Backend: memory.New(), Now: func() time.Time {
+			now := time.Now()
+			if now.Sub(start) >= 2*time.Second {
+				return now.Add(2 * time.Millisecond)
+			}
+			return now
+		}})
+		go e.Run(ctx)
+		synctest.Wait()
+		time.Sleep(time.Millisecond)
+		req := scheduleRequest()
+		req.SkipMissed, req.AllowOverlap = true, true
+		if _, err := e.RegisterSchedule(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		q, err := e.Queue(ctx, req.Job.Queue)
+		if err != nil || q.Pending != 2 {
+			t.Fatalf("want two runs, got %+v %v", q, err)
+		}
+	})
 }

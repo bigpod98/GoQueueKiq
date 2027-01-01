@@ -581,7 +581,16 @@ func (e *Engine) Tick(ctx context.Context) (backend.TickResult, error) {
 func (e *Engine) Run(ctx context.Context) {
 	ticker := time.NewTicker(e.config.TickInterval)
 	defer ticker.Stop()
+ticks:
 	for {
+		// With one-second schedules a little jitter around the regular
+		// one-second tick can put two occurrences in the same pass.
+		// Check schedules halfway through, without doubling lease,
+		// retention and other maintenance work.
+		var halfway <-chan time.Time
+		if e.config.TickInterval >= time.Second {
+			halfway = time.After(e.config.TickInterval / 2)
+		}
 		result, err := e.Tick(ctx)
 		switch {
 		case err != nil && ctx.Err() == nil:
@@ -589,10 +598,17 @@ func (e *Engine) Run(ctx context.Context) {
 		case result.Expired > 0:
 			e.log.Info("leases expired", "expired", result.Expired, "promoted", result.Promoted, "pruned", result.Pruned)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				continue ticks
+			case <-halfway:
+				if _, err := e.tickSchedules(ctx, e.clock()); err != nil && ctx.Err() == nil {
+					e.log.Error("schedule tick", "error", err)
+				}
+			}
 		}
 	}
 }

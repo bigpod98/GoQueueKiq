@@ -246,11 +246,14 @@ tick intervals and [clocks](#replica-clocks) consistent across engines.
 
 A tick that finds a due schedule advances to the first occurrence strictly
 after its current time. By default it enqueues once for the entire overdue
-period. With `SkipMissed`, if the stored next run is late by at least the
-evaluating engine's tick interval (one second by default), the whole
-overdue period is skipped. For example, an hourly job due at 08:00 and
-evaluated at 10:15 next runs at 11:00. It creates one catch-up job at
-10:15 by default and none with `SkipMissed`. Keep the tick interval short
+period. With `SkipMissed`, the engine skips the whole overdue period once
+the stored next run is late by at least three maintenance intervals or five
+seconds, whichever is longer. This grace period accommodates normal tick
+jitter and retries after a concurrent schedule change. With the default
+one-second tick, a delay of five seconds counts as missed. For example,
+an hourly job due at 08:00 and evaluated at 10:15 next runs at 11:00.
+It creates one catch-up job at 10:15 by default and none with `SkipMissed`.
+Keep the tick interval short
 relative to the schedule. There is no burst of backfilled jobs.
 
 **Overlap.** By default an unfinished last job consumes the occurrence
@@ -917,6 +920,14 @@ Each kiqd replica runs a tick at startup and then once a second by default.
 Embedded servers can set `server.Config.TickInterval`. `Engine.Tick` leaves
 `backend.Tick.Limit` at zero, selecting `backend.DefaultTickLimit` (1,000).
 Neither setting has a kiqd command-line flag.
+
+For tick intervals of one second or more, `Engine.Run` also evaluates
+recurring jobs halfway between maintenance ticks, with its own limit of
+1,000 schedules. This leaves room for jitter on one-second schedules at
+the default cadence. Each evaluation checks the due index even when no
+schedules are registered. Slow passes can still coalesce occurrences.
+Callers driving `Engine.Tick` themselves should tick more frequently than
+the shortest schedule.
 
 Each step gets its own count limit per tick across all queues.
 

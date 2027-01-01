@@ -156,7 +156,7 @@ func run(command string, args []string) error {
 			flags.StringVar(&schedule.Cron, "cron", "", "five numeric cron fields")
 			flags.StringVar(&schedule.TimeZone, "time-zone", "", "IANA time zone for cron (default UTC)")
 			flags.IntVar(&schedule.IntervalSeconds, "interval-seconds", 0, "fixed interval in seconds")
-			flags.BoolVar(&schedule.SkipMissed, "skip-missed", false, "skip occurrences late by at least one maintenance interval")
+			flags.BoolVar(&schedule.SkipMissed, "skip-missed", false, "skip overdue runs after three maintenance intervals or five seconds, whichever is longer")
 			flags.BoolVar(&schedule.AllowOverlap, "allow-overlap", false, "enqueue even if the previous job is unfinished")
 			flags.BoolVar(&schedule.StartPaused, "start-paused", false, "pause on first registration")
 		} else {

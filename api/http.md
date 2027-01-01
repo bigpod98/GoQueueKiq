@@ -580,8 +580,9 @@ For a fixed interval, replace both cron fields with `intervalSeconds`.
   gives two distinct occurrences. Intervals take no zone.
 - All three booleans default to false. A tick coalesces overdue runs into
   one enqueue. With `skipMissed` it skips the overdue period when the
-  stored next run is at least one maintenance interval late (normally
-  one second). An unfinished last job skips the occurrence unless
+  stored next run is late by at least three maintenance intervals or five
+  seconds, whichever is longer (five seconds by default).
+  An unfinished last job skips the occurrence unless
   `allowOverlap` is true. Both skips advance to a future occurrence.
 - `startPaused` applies only at creation. Re-registering keeps pause and
   last-run history. A new cadence starts in the future. Other changes
