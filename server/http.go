@@ -56,6 +56,13 @@ func NewHandler(engine *Engine, credentials *Credentials, log *slog.Logger) *Han
 	h.mux.HandleFunc("POST /v1/jobs/{id}/leases/{lease}/fail", h.auth(RoleWorker, h.fail))
 	h.mux.HandleFunc("POST /v1/jobs/{id}/leases/{lease}/defer", h.auth(RoleWorker, h.deferJob))
 
+	h.mux.HandleFunc("GET /v1/schedules", h.auth(RoleAdmin, global(h.schedules)))
+	h.mux.HandleFunc("POST /v1/schedules", h.auth(RoleAdmin, global(h.registerSchedule)))
+	h.mux.HandleFunc("POST /v1/schedules/{name}/pause", h.auth(RoleAdmin, global(h.scheduleAction(engine.PauseSchedule))))
+	h.mux.HandleFunc("POST /v1/schedules/{name}/resume", h.auth(RoleAdmin, global(h.scheduleAction(engine.ResumeSchedule))))
+	h.mux.HandleFunc("POST /v1/schedules/{name}/run", h.auth(RoleAdmin, global(h.scheduleAction(engine.RunSchedule))))
+	h.mux.HandleFunc("DELETE /v1/schedules/{name}", h.auth(RoleAdmin, global(h.removeSchedule)))
+
 	h.mux.HandleFunc("GET /v1/queues", h.auth(RoleAdmin, global(h.queues)))
 	h.mux.HandleFunc("GET /v1/queues/{name}", h.auth(RoleAdmin, h.queue))
 	h.mux.HandleFunc("POST /v1/queues/{name}/pause", h.auth(RoleAdmin, h.pauseQueue))
@@ -438,6 +445,50 @@ func (h *Handler) deferJob(w http.ResponseWriter, r *http.Request, credential *C
 		return
 	}
 	writeJSON(w, http.StatusOK, kiq.DeferResponse{State: state})
+}
+
+func (h *Handler) schedules(w http.ResponseWriter, r *http.Request, _ *Credential) {
+	list, err := h.engine.Schedules(r.Context())
+	if err != nil {
+		h.fault(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, kiq.SchedulesResponse{Schedules: list})
+}
+
+func (h *Handler) registerSchedule(w http.ResponseWriter, r *http.Request, _ *Credential) {
+	var req kiq.ScheduleRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	s, err := h.engine.RegisterSchedule(r.Context(), req)
+	if err != nil {
+		h.fault(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+func (h *Handler) scheduleAction(action func(context.Context, string) (kiq.Schedule, error)) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, _ *Credential) {
+		if !h.decodeEmptyObject(w, r) {
+			return
+		}
+		s, err := action(r.Context(), r.PathValue("name"))
+		if err != nil {
+			h.fault(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s)
+	}
+}
+
+func (h *Handler) removeSchedule(w http.ResponseWriter, r *http.Request, _ *Credential) {
+	if err := h.engine.RemoveSchedule(r.Context(), r.PathValue("name")); err != nil {
+		h.fault(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) queues(w http.ResponseWriter, r *http.Request, _ *Credential) {

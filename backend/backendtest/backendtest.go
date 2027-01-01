@@ -69,6 +69,8 @@ func Run(t *testing.T, factory Factory) {
 		"ClaimPastIncompatible":       testClaimPastIncompatible,
 		"ConcurrentRequirementClaims": testConcurrentRequirementClaims,
 		"ListQueueStates":             testListQueueStates,
+		"Schedules":                   testSchedules,
+		"ConcurrentOccurrence":        testConcurrentOccurrence,
 		"QueuePause":                  testQueuePause,
 		"QueueNamesRetained":          testQueueNamesRetained,
 		"PausePreservesJobs":          testPausePreservesJobs,

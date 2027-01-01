@@ -19,6 +19,7 @@ func TestEndpointSuccessContracts(t *testing.T) {
 	job := `{"id":"` + id + `","queue":"q","type":"t","state":"active"}`
 	deadline := `"2026-01-01T00:00:00Z"` // Past server time is valid under clock skew.
 	lease := `{"job":` + job + `,"leaseId":"` + strings.Repeat("b", 64) + `","deadline":` + deadline + `,"heartbeatSeconds":3}`
+	schedule := `{"name":"audit","queue":"q","type":"t","paused":false,"intervalSeconds":60,"skipMissed":false,"allowOverlap":false,"nextRun":` + deadline + `}`
 	tests := []struct {
 		name     string
 		call     func(*Client) error
@@ -59,6 +60,13 @@ func TestEndpointSuccessContracts(t *testing.T) {
 				`{"states":{},"processed":1,"failed":0,"quarantined":0}`,
 				`{"states":{},"processed":1,"failed":0,"deferred":0,"deferred":null}`,
 			}},
+		{"schedule", func(c *Client) error { _, e := c.ResumeSchedule(t.Context(), "audit"); return e }, schedule, []int{200}, []string{
+			strings.Replace(schedule, "audit", "other", 1),
+			strings.Replace(schedule, `"paused":false`, `"paused":null`, 1),
+			strings.Replace(schedule, deadline, "null", 1),
+			strings.Replace(schedule, `"intervalSeconds":60`, `"cron":"* * * * *"`, 1),
+		}},
+		{"schedules", func(c *Client) error { _, e := c.Schedules(t.Context()); return e }, `{"schedules":[` + schedule + `]}`, []int{200}, []string{`{"schedules":[{}]}`}},
 		{"delete", func(c *Client) error { return c.Delete(context.Background(), id) }, "", []int{204}, nil},
 	}
 	for _, tc := range tests {

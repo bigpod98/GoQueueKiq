@@ -148,6 +148,24 @@ func validateResponse(data []byte, out any, status int, method, path string) err
 				return err
 			}
 		}
+	case *kiq.Schedule:
+		if err := require("name", "queue", "type", "paused", "skipMissed", "allowOverlap"); err != nil {
+			return err
+		}
+		if strings.HasSuffix(path, "/pause") && !value.Paused || strings.HasSuffix(path, "/resume") && value.Paused ||
+			strings.HasSuffix(path, "/run") && value.LastJobID == "" {
+			return errors.New("invalid schedule action outcome")
+		}
+		return validateSchedule(*value)
+	case *kiq.SchedulesResponse:
+		if err := requireCollection("schedules"); err != nil {
+			return err
+		}
+		for _, schedule := range value.Schedules {
+			if err := validateSchedule(schedule); err != nil {
+				return err
+			}
+		}
 	case *kiq.QueueStats:
 		if err := require("name", "pending", "latencySeconds", "paused"); err != nil {
 			return err
@@ -168,6 +186,16 @@ func validateResponse(data []byte, out any, status int, method, path string) err
 		return requireCollection("queues")
 	case *kiq.WorkersResponse:
 		return requireCollection("workers")
+	}
+	return nil
+}
+
+func validateSchedule(s kiq.Schedule) error {
+	if !kiq.ValidName(s.Name) || !kiq.ValidName(s.Queue) || !kiq.ValidName(s.Type) ||
+		s.Paused != (s.NextRun == nil) || (s.LastRun == nil) != (s.LastJobID == "") ||
+		!((s.Cron != "" && s.TimeZone != "" && s.IntervalSeconds == 0) ||
+			(s.Cron == "" && s.TimeZone == "" && s.IntervalSeconds > 0)) {
+		return errors.New("invalid schedule")
 	}
 	return nil
 }

@@ -52,6 +52,10 @@ func apiError(err error) *client.Error {
 		return &client.Error{Status: http.StatusConflict, Code: kiq.CodeNotTerminal}
 	case errors.Is(err, backend.ErrNotRetryable):
 		return &client.Error{Status: http.StatusConflict, Code: kiq.CodeNotRetryable}
+	case errors.Is(err, backend.ErrScheduleChanged):
+		return &client.Error{Status: http.StatusConflict, Code: kiq.CodeScheduleChanged}
+	case errors.Is(err, backend.ErrScheduleBusy):
+		return &client.Error{Status: http.StatusConflict, Code: kiq.CodeScheduleBusy}
 	case errors.Is(err, backend.ErrUniqueConflict):
 		return &client.Error{Status: http.StatusConflict, Code: kiq.CodeUniqueConflict}
 	default:
@@ -294,4 +298,37 @@ func (c *LocalClient) Stats(ctx context.Context) (kiq.Stats, error) {
 // Workers lists recently seen workers.
 func (c *LocalClient) Workers(ctx context.Context) ([]kiq.WorkerInfo, error) {
 	return localCall(ctx, c, "Workers", "", c.engine.Workers)
+}
+
+// RegisterSchedule creates or updates a named recurring job.
+func (c *LocalClient) RegisterSchedule(ctx context.Context, req kiq.ScheduleRequest) (kiq.Schedule, error) {
+	return localRequest(ctx, c, "RegisterSchedule", c.engine.RegisterSchedule, req)
+}
+
+// Schedules lists all registrations in name order.
+func (c *LocalClient) Schedules(ctx context.Context) ([]kiq.Schedule, error) {
+	return localCall(ctx, c, "Schedules", "", c.engine.Schedules)
+}
+
+// RunSchedule enqueues a manual run without moving the next automatic run.
+func (c *LocalClient) RunSchedule(ctx context.Context, name string) (kiq.Schedule, error) {
+	return localRequest(ctx, c, "RunSchedule", c.engine.RunSchedule, name)
+}
+
+// PauseSchedule stops automatic enqueues.
+func (c *LocalClient) PauseSchedule(ctx context.Context, name string) (kiq.Schedule, error) {
+	return localRequest(ctx, c, "PauseSchedule", c.engine.PauseSchedule, name)
+}
+
+// ResumeSchedule restarts automatic enqueues in the future.
+func (c *LocalClient) ResumeSchedule(ctx context.Context, name string) (kiq.Schedule, error) {
+	return localRequest(ctx, c, "ResumeSchedule", c.engine.ResumeSchedule, name)
+}
+
+// RemoveSchedule forgets a registration without cancelling existing jobs.
+func (c *LocalClient) RemoveSchedule(ctx context.Context, name string) error {
+	_, err := localCall(ctx, c, "RemoveSchedule", "", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, c.engine.RemoveSchedule(ctx, name)
+	})
+	return err
 }

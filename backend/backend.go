@@ -147,6 +147,16 @@ type Backend interface {
 	// out-of-band changes leave, are removed without counting a transition
 	// or changing the job or its current state's indexes.
 	Tick(ctx context.Context, tick Tick) (TickResult, error)
+	// Schedule reads the current version and template, or ErrNotFound.
+	Schedule(ctx context.Context, name string) (ScheduleRecord, error)
+	// Schedules returns one snapshot of all summaries, ordered by name.
+	Schedules(ctx context.Context) ([]kiq.Schedule, error)
+	// DueSchedules selects at most limit unpaused names due at or before
+	// now, ordered by next run then name. This does not claim them.
+	DueSchedules(ctx context.Context, now time.Time, limit int) ([]string, error)
+	// ChangeSchedule applies the version and job checks, schedule update
+	// and optional job insertion together. See ScheduleChange.
+	ChangeSchedule(ctx context.Context, change ScheduleChange) (bool, error)
 	// Queues summarizes every known queue: each queue a job was enqueued to
 	// or that was paused. Names remain known after deletion, pruning, or
 	// resuming an empty queue; there is no automatic queue retirement.
@@ -268,6 +278,8 @@ type TickResult struct {
 	Expired       int
 	Pruned        int
 	WorkersPruned int
+	// Recurring counts jobs added by Engine.Tick after backend maintenance.
+	Recurring int
 }
 
 // Matches reports whether labels satisfy every requirement.

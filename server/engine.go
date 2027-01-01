@@ -149,7 +149,20 @@ func (e *Engine) Enqueue(ctx context.Context, request kiq.EnqueueRequest) (kiq.E
 	if err := request.Validate(e.config.ArgsLimit); err != nil {
 		return kiq.EnqueueResponse{}, invalid("%s", err)
 	}
-	now := e.clock()
+	job := newJob(request, e.clock())
+	stored, created, err := e.backend.Enqueue(ctx, job)
+	if err != nil {
+		return kiq.EnqueueResponse{}, err
+	}
+	if created && stored.State == kiq.StatePending {
+		e.signal()
+	}
+	return kiq.EnqueueResponse{Job: stored, Created: created}, nil
+}
+
+// newJob supplies the same IDs, defaults and timestamps for regular
+// enqueues and schedule occurrences.
+func newJob(request kiq.EnqueueRequest, now time.Time) kiq.Job {
 	job := kiq.Job{
 		ID: kiq.NewID(now), Queue: request.Queue, Type: request.Type, Args: request.Args,
 		UniqueKey: request.UniqueKey, Requires: request.Requires, State: kiq.StatePending,
@@ -164,14 +177,7 @@ func (e *Engine) Enqueue(ctx context.Context, request kiq.EnqueueRequest) (kiq.E
 		job.RunAt = request.RunAt.UTC().Truncate(time.Millisecond)
 		job.State = kiq.StateScheduled
 	}
-	stored, created, err := e.backend.Enqueue(ctx, job)
-	if err != nil {
-		return kiq.EnqueueResponse{}, err
-	}
-	if created && stored.State == kiq.StatePending {
-		e.signal()
-	}
-	return kiq.EnqueueResponse{Job: stored, Created: created}, nil
+	return job
 }
 
 func leaseDuration(seconds int) (time.Duration, error) {
@@ -560,9 +566,13 @@ func (e *Engine) Tick(ctx context.Context) (backend.TickResult, error) {
 		WorkersBefore: now.Add(-e.config.WorkerTTL),
 		ReplayBefore:  now.Add(-24 * time.Hour),
 	})
-	if err == nil && (result.Promoted > 0 || result.Expired > 0) {
+	if err != nil {
+		return result, err
+	}
+	if result.Promoted > 0 || result.Expired > 0 {
 		e.signal()
 	}
+	result.Recurring, err = e.tickSchedules(ctx, now)
 	return result, err
 }
 

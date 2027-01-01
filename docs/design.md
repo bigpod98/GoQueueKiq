@@ -41,8 +41,9 @@ wake waiters on the same engine. Other engines poll within one second.
 
 **Maintenance and shutdown.** Run `engine.Run(ctx)` in a goroutine on at
 least one long-lived engine per store. Each kiqd already does this. Multiple
-loops on separate engines are safe. Without ticks, scheduled work, retries
-and deferrals stay delayed, expired leases go unrecovered and cleanup stops.
+loops on separate engines are safe. Without ticks, recurring jobs stop
+and scheduled work, retries and deferrals stay delayed. Expired leases go
+unrecovered and cleanup stops.
 Constructing a client and calling `worker.Run` start no maintenance. Cancel
 the worker context to stop fetching and let it drain. If sharing an engine
 with an HTTP handler, cancel the worker context before calling
@@ -121,6 +122,9 @@ engine policies and backend semantics apply to embedded clients.
 
 ## Added
 
+- **[Recurring jobs](#recurring-jobs).** Every engine can evaluate named
+  cron and fixed-interval schedules. One storage transition records the
+  next occurrence and creates the job across all replicas.
 - **Leases with heartbeats and fencing.** A fetch leases a job for
   `leaseSeconds` (default 60). The worker heartbeats every quarter of the lease;
   each fresh heartbeat renews it. Every lease operation must present the lease ID
@@ -216,6 +220,90 @@ For example, 200 ms requests a one-second delay instead of an immediate retry
 or the default deferral delay. Zero or negative handler delays retain the
 server's backoff for retries and the default 30-second delay for deferrals.
 The worker's shutdown report still explicitly requests an immediate retry.
+
+### Recurring jobs
+
+Register a `kiq.ScheduleRequest` with `RegisterSchedule` on an engine,
+`server.LocalClient` or the Go HTTP client. A schedule name is unique in
+one store. Its template accepts the usual queue, type, JSON args, worker
+requirements, attempt and deferral budgets and timeout. Leave `RunAt` and
+`UniqueKey` unset. Each occurrence creates a normal pending job with a
+fresh ID, the engine's current time for creation and run time, and the same
+defaults as enqueue. It can be retried, deferred, cancelled and pruned like
+any other job. **At most one automatic enqueue per occurrence** still allows
+multiple deliveries of that job. Make handlers idempotent.
+
+**Time and downtime.** Use a fixed number of elapsed seconds or a five-field
+[numeric cron expression](../api/http.md#recurring-jobs) with an IANA zone
+(default UTC). The first run is strictly after registration. Intervals stay
+aligned to that start even if ticks are late. Cron matches local civil
+minutes. During a forward clock change absent minutes never run. During a
+backward change both instants of a repeated minute are occurrences, subject
+to the same missed and overlap rules. Choose UTC for a single fixed daily
+instant. Go's embedded zone database is available when system files are
+absent, including in the scratch image. Keep zone rules, payload limits,
+tick intervals and [clocks](#replica-clocks) consistent across engines.
+
+A tick that finds a due schedule advances to the first occurrence strictly
+after its current time. By default it enqueues once for the entire overdue
+period. With `SkipMissed`, if the stored next run is late by at least the
+evaluating engine's tick interval (one second by default), the whole
+overdue period is skipped. For example, an hourly job due at 08:00 and
+evaluated at 10:15 next runs at 11:00. It creates one catch-up job at
+10:15 by default and none with `SkipMissed`. Keep the tick interval short
+relative to the schedule. There is no burst of backfilled jobs.
+
+**Overlap.** By default an unfinished last job consumes the occurrence
+without creating a job. This includes pending, retrying, deferred and active
+jobs, even after cancellation was requested. A completed, dead, cancelled,
+deleted or pruned last job allows the next occurrence. Redis also ignores a
+quarantined job. `AllowOverlap` bypasses this check. Only the most recently
+enqueued job is checked. An older manually retried job or one left running
+from a period of allowed overlap can still run concurrently. A schedule
+pause stops automatic enqueues. A [queue pause](#queue-pause) stops claims
+and can leave an enqueued job pending across several occurrences.
+
+**Registration and rolling deploys.** Repeating a registration preserves
+the cursor, pause state and history. `StartPaused` applies only at creation.
+Changes to the job or policies apply to the next enqueue, including one
+already due. Changing the cron expression, zone or interval starts a new
+cadence in the future and discards any outstanding catch-up. Whitespace
+between cron fields is normalized. Changes never modify existing jobs.
+All schedule-aware engines evaluate the stored definition. When applications disagree,
+the last registration applied wins, even from a restarting older host.
+Register on startup or from one release step, and apply the desired
+definitions again after retiring old writers. Omitted schedules persist.
+Use `RemoveSchedule` explicitly after old registrars have stopped. Removal
+forgets the schedule and its history and leaves its jobs alone. Registering
+the same name later starts a new schedule with no overlap guard against old
+jobs. Older engines without this feature ignore schedules. Keep at least
+one upgraded maintenance loop running.
+
+**Operations.** `Schedules` returns summaries in name order without payloads.
+Last run means the last successful enqueue time, including manual runs.
+Skips preserve it and the last job ID even if the job is gone. Pause and
+resume are idempotent. Resume starts a fresh interval or finds the next
+future cron minute, skipping paused time. `RunSchedule` also works while
+paused and respects the overlap check. It leaves the next automatic run
+unchanged. A second manual request is a separate enqueue attempt. After
+a lost response, inspect the schedule and jobs before deciding to repeat
+it. See [HTTP operations](../api/http.md#recurring-jobs) for conflicts.
+
+**Coordination.** After ordinary backend maintenance each engine selects up
+to 1,000 due names in time and name order, then reads and evaluates each
+current record separately. Discovery issues no claim. The engine proposes
+a new version, next time and optional job. One memory lock or Redis script
+compares the old version, checks the previous job, inserts the job and
+indexes if eligible, and replaces the cursor and history. A busy skip
+advances only the cursor. Every write has a fresh version, including
+recreation. A racing tick, pause or update invalidates a stale proposal.
+A transport replay also cannot reuse a consumed version, even after the job
+finishes or disappears. Schedule occurrences use this version check in
+place of an enqueue receipt. The normal replay cutoff still rejects stale
+job creation. A stored time records how far automatic evaluation has
+advanced, so changing cadence or resuming on a slower host cannot rewind it.
+A fast host can still enqueue early or skip work. Redis retains schedules
+across engine restarts. Memory needs the same live backend object.
 
 ### Storage operation replay
 
@@ -834,6 +922,7 @@ Each step gets its own count limit per tick across all queues.
 | Prune finished jobs | `completed`, `cancelled`, and `dead` jobs past retention combined |
 | Prune workers | Instances last seen before the presence cutoff |
 | Remove receipts | Receipts older than the replay cutoff |
+| Evaluate recurring jobs | Due unpaused schedules, each in a separate transition |
 
 For one replica completing full batches on time, divide the limit by the
 tick interval in seconds to estimate records per second for each step.
@@ -919,7 +1008,7 @@ last-seen score and does not scan active jobs.
 
 All keys share a prefix, `{kiq}:` by default. The braces are a hash tag, so
 every key maps to one Redis Cluster slot and the Lua scripts stay atomic.
-Times are Unix milliseconds. The backend contract accepts millisecond-aligned
+Index times are Unix milliseconds. The backend contract accepts millisecond-aligned
 instants from -9007199254740991 through 9007199254740991 Unix milliseconds,
 so every supported millisecond is exactly representable as a Redis score.
 This includes pre-epoch times and
@@ -938,6 +1027,9 @@ outside the backend contract.
 | `heads:<name>` | sorted set | One member per requirement set of a queue, `<encoded run time>:<id>:<sig>` for its oldest pending job, all scored 0 so they sort by run time, then ID; time is a sign digit (`0` negative, `1` nonnegative) plus 16 digits (9007199254740991 + time for negatives, time otherwise) |
 | `queues` | set | Every queue name seen, including paused ones |
 | `paused` | hash | Paused queue names mapped to the time each was paused |
+| `schedules` | hash | Name to schedule summary, version and evaluation time as JSON with UTC timestamps |
+| `schedule:templates` | hash | Name to encoded job request, kept separate so listing reads no payloads |
+| `schedule:due` | sorted set | Unpaused names scored by next run in Unix milliseconds |
 | `unique:<key>` | string | ID of the unfinished job holding the key; a lookup checks that job still holds it |
 | `stat:processed`, `stat:failed`, `stat:deferred` | string | Lifetime counters |
 | `workers`, `workers:seen` | hash, sorted set | Latest worker descriptions and last-seen times |
@@ -1385,7 +1477,7 @@ replacement if processing is still needed.
 ## Not yet built
 
 - A web dashboard (deferred; the CLI and `/metrics` cover operations).
-- Periodic (cron) jobs, job dependencies and batches, rate limits.
+- Job dependencies and batches, rate limits.
 - Resource-weighted concurrency (GPU slots, disk budgets) in the worker;
   workers can reserve disk space themselves.
 - Pushing wake-ups across kiqd replicas; a replica notices jobs enqueued

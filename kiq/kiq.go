@@ -285,6 +285,8 @@ const (
 	CodeNotTerminal           = "not_terminal"
 	CodeNotRetryable          = "not_retryable"
 	CodeUniqueConflict        = "unique_conflict"
+	CodeScheduleBusy          = "schedule_busy"
+	CodeScheduleChanged       = "schedule_changed"
 	CodeUnavailable           = "unavailable"
 )
 

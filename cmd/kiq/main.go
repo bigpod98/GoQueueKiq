@@ -1,6 +1,5 @@
-// kiq is the GoQueueKiq operator CLI: it generates credentials,
-// enqueues, inspects, cancels, retries, and deletes jobs, and pauses and
-// resumes queues through kiqd.
+// kiq is the GoQueueKiq operator CLI. It generates credentials and manages
+// jobs, recurring schedules and queues through kiqd.
 package main
 
 import (
@@ -38,6 +37,14 @@ Commands:
   stats                 Show job counts by state, quarantine count and lifetime totals (admin)
   workers               List recently seen workers (admin)
   version               Print the build version
+
+Recurring jobs (unrestricted admin):
+  schedules               List schedules and last and next runs
+  schedule-register NAME  Register or update (--cron or --interval-seconds, --queue, --type)
+  schedule-run NAME       Enqueue a manual run
+  schedule-pause NAME     Stop automatic enqueues
+  schedule-resume NAME    Restart automatic enqueues
+  schedule-remove NAME    Remove a schedule, keeping existing jobs
 
 Every command except token and version calls kiqd at --url (KIQ_URL) with
 the token in KIQ_TOKEN. Output is JSON. Options precede arguments, for
@@ -85,6 +92,8 @@ func (l labels) Set(value string) error {
 var operands = map[string]string{
 	"enqueue": "", "list": "", "queues": "", "stats": "", "workers": "",
 	"get": " JOB_ID", "find": " UNIQUE_KEY", "cancel": " JOB_ID", "retry": " JOB_ID", "delete": " JOB_ID",
+	"schedules": "", "schedule-register": " NAME", "schedule-run": " NAME",
+	"schedule-pause": " NAME", "schedule-resume": " NAME", "schedule-remove": " NAME",
 	"queue": " QUEUE", "pause": " QUEUE", "resume": " QUEUE",
 }
 
@@ -132,19 +141,29 @@ func run(command string, args []string) error {
 	insecure := flags.Bool("allow-insecure-http", false, "permit a plain-HTTP URL for local development")
 	timeout := flags.Duration("timeout", 30*time.Second, "request timeout")
 	var enqueue kiq.EnqueueRequest
+	var schedule kiq.ScheduleRequest
 	var argsJSON, runAt string
 	var delay time.Duration
 	requires := labels{}
 	var list client.ListOptions
 	switch command {
-	case "enqueue":
+	case "enqueue", "schedule-register":
 		flags.StringVar(&enqueue.Queue, "queue", "", "queue name")
 		flags.StringVar(&enqueue.Type, "type", "", "job type")
 		flags.StringVar(&argsJSON, "args", "", "job args as JSON")
-		flags.StringVar(&enqueue.UniqueKey, "unique-key", "", "unique key: return the unfinished job holding it instead")
 		flags.Var(requires, "require", "worker label the job requires, as key=value (repeatable)")
-		flags.StringVar(&runAt, "run-at", "", "run time (RFC 3339)")
-		flags.DurationVar(&delay, "in", 0, "delay before the job runs")
+		if command == "schedule-register" {
+			flags.StringVar(&schedule.Cron, "cron", "", "five numeric cron fields")
+			flags.StringVar(&schedule.TimeZone, "time-zone", "", "IANA time zone for cron (default UTC)")
+			flags.IntVar(&schedule.IntervalSeconds, "interval-seconds", 0, "fixed interval in seconds")
+			flags.BoolVar(&schedule.SkipMissed, "skip-missed", false, "skip occurrences late by at least one maintenance interval")
+			flags.BoolVar(&schedule.AllowOverlap, "allow-overlap", false, "enqueue even if the previous job is unfinished")
+			flags.BoolVar(&schedule.StartPaused, "start-paused", false, "pause on first registration")
+		} else {
+			flags.StringVar(&enqueue.UniqueKey, "unique-key", "", "unique key: return the unfinished job holding it instead")
+			flags.StringVar(&runAt, "run-at", "", "run time (RFC 3339)")
+			flags.DurationVar(&delay, "in", 0, "delay before the job runs")
+		}
 		flags.IntVar(&enqueue.MaxAttempts, "max-attempts", 0, fmt.Sprintf("attempts before the job dies (default %d)", kiq.DefaultMaxAttempts))
 		flags.IntVar(&enqueue.MaxDeferrals, "max-deferrals", 0, fmt.Sprintf("deferrals before the job dies (default %d)", kiq.DefaultMaxDeferrals))
 		flags.IntVar(&enqueue.TimeoutSeconds, "timeout-seconds", 0, "per-attempt execution limit")
@@ -174,7 +193,7 @@ func run(command string, args []string) error {
 	arg := flags.Arg(0)
 
 	switch command {
-	case "enqueue":
+	case "enqueue", "schedule-register":
 		if argsJSON != "" {
 			enqueue.Args = json.RawMessage(argsJSON)
 			if !json.Valid(enqueue.Args) {
@@ -183,6 +202,10 @@ func run(command string, args []string) error {
 		}
 		if len(requires) > 0 {
 			enqueue.Requires = requires
+		}
+		if command == "schedule-register" {
+			schedule.Name, schedule.Job = arg, enqueue
+			return outputResult(c.RegisterSchedule(ctx, schedule))
 		}
 		switch {
 		case runAt != "" && delay != 0:
@@ -222,6 +245,19 @@ func run(command string, args []string) error {
 		return outputResult(c.PauseQueue(ctx, arg))
 	case "resume":
 		return outputResult(c.ResumeQueue(ctx, arg))
+	case "schedules":
+		return outputResult(c.Schedules(ctx))
+	case "schedule-run":
+		return outputResult(c.RunSchedule(ctx, arg))
+	case "schedule-pause":
+		return outputResult(c.PauseSchedule(ctx, arg))
+	case "schedule-resume":
+		return outputResult(c.ResumeSchedule(ctx, arg))
+	case "schedule-remove":
+		if err := c.RemoveSchedule(ctx, arg); err != nil {
+			return err
+		}
+		return output(map[string]string{"removed": arg})
 	case "queues":
 		return outputResult(c.Queues(ctx))
 	case "stats":

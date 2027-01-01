@@ -174,6 +174,34 @@ response, err := c.EnqueueJSON(ctx, "default", "media.preview", PreviewArgs{Asse
 	kiq.EnqueueRequest{UniqueKey: "preview:" + id, MaxAttempts: 5})
 ```
 
+## Recurring jobs
+
+Register a named schedule at startup with the embedded or HTTP client.
+An HTTP caller needs an admin token with unrestricted queue access.
+
+```go
+_, err := c.RegisterSchedule(ctx, kiq.ScheduleRequest{
+    Name: "staff-digest", Cron: "0 8 * * 1-5", TimeZone: "Europe/Ljubljana",
+    Job: kiq.EnqueueRequest{Queue: "mail", Type: "staff.digest"},
+})
+```
+
+All engines running maintenance on the same store share the next run.
+By default they enqueue at most one catch-up job after downtime and skip
+occurrences while the previous job is unfinished. Job delivery remains
+at least once. See [recurring jobs](docs/design.md#recurring-jobs) for
+clock changes, updates during deployment and manual runs.
+
+```sh
+kiq schedule-register --queue housekeeping --type cleanup --interval-seconds 3600 cleanup
+kiq schedule-register --queue mail --type staff.digest --cron '0 8 * * 1-5' --time-zone Europe/Ljubljana staff-digest
+kiq schedules
+kiq schedule-pause cleanup
+kiq schedule-run cleanup
+kiq schedule-resume cleanup
+kiq schedule-remove cleanup
+```
+
 ## Running kiqd
 
 ```sh
