@@ -423,7 +423,7 @@ func (h *handler) change(w http.ResponseWriter, r *http.Request, p *page, action
 		p.fail(w, http.StatusForbidden, "This dashboard is read-only", "Nothing was changed.")
 		return
 	}
-	if h.origin.Check(r) != nil || !validForm(w, r) {
+	if !h.validForm(w, r) {
 		p.fail(w, http.StatusForbidden, "This form could not be verified",
 			"Nothing was changed. The form was sent from another site, has expired, or your browser blocks cookies. Open the page again and retry.")
 		return

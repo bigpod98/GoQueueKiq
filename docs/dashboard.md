@@ -112,14 +112,16 @@ leave private data out of it.
 
 Changes are made only by POST. Each one passes two checks.
 
-- The browser's `Sec-Fetch-Site` or `Origin` header must not name another
-  site. This uses Go's `http.CrossOriginProtection`.
+- The browser must send `Sec-Fetch-Site: same-origin`. If that header is
+  absent, Go's `http.CrossOriginProtection` checks that the `Origin` header
+  names the request host. Forms with neither header return 403.
 - The form must repeat a random token from the `kiq-dashboard` cookie (named
   `__Host-kiq-dashboard` when Go terminates TLS). The cookie is `HttpOnly`
   and `SameSite=Lax`. Replicas need no shared secret.
 
-Proxies should pass on the original `Host` header. If the application also checks form tokens,
-make sure the checks are compatible with the dashboard’s own forms.
+Proxies must preserve the original `Host`, `Sec-Fetch-Site` and `Origin`
+headers. If the application also checks form tokens, make sure the checks
+are compatible with the dashboard’s own forms.
 
 Every response sets a `Content-Security-Policy` that allows only the
 dashboard's own stylesheet, icon and forms. It forbids scripts and framing.

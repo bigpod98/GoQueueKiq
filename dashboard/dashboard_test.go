@@ -208,6 +208,8 @@ func TestRejectsForgedForms(t *testing.T) {
 		}},
 		{"another site", valid, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }},
 		{"a sibling domain", valid, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") }},
+		{"missing origin headers", valid, func(r *http.Request) { r.Header.Del("Sec-Fetch-Site") }},
+		{"direct navigation", valid, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "none") }},
 		{"another origin", valid, func(r *http.Request) {
 			r.Header.Del("Sec-Fetch-Site")
 			r.Header.Set("Origin", "https://evil.example")

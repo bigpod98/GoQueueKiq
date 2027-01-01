@@ -10,9 +10,8 @@ import (
 // Browsers attach the application's session cookie, or a cached password, to
 // forms that other sites submit. Changes therefore pass two checks. The
 // origin check uses the headers browsers add to such requests. The form must
-// also repeat a random cookie, which another site can neither read nor set;
-// this covers requests whose headers a proxy or an old browser left out. The
-// cookie needs no secret shared between replicas.
+// also repeat a random cookie. The cookie alone is insufficient because a
+// sibling domain can set an unprefixed cookie. Replicas need no shared secret.
 const (
 	formField   = "token"
 	tokenLength = 64 // of kiq.NewToken
@@ -56,8 +55,17 @@ func (p *page) addToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// validForm reports whether the submitted form repeats the browser's token.
-func validForm(w http.ResponseWriter, r *http.Request) bool {
+// validForm requires evidence that a browser submitted the form from this
+// dashboard. CrossOriginProtection alone allows requests without either
+// header and user-initiated navigations ("none"), neither of which we need.
+func (h *handler) validForm(w http.ResponseWriter, r *http.Request) bool {
+	site := r.Header.Get("Sec-Fetch-Site")
+	if site == "none" || (site == "" && r.Header.Get("Origin") == "") {
+		return false
+	}
+	if h.origin.Check(r) != nil {
+		return false
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if err := r.ParseForm(); err != nil || len(r.PostForm[formField]) != 1 {
 		return false

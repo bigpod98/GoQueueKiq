@@ -58,6 +58,7 @@ func visit(t *testing.T, browser *http.Client, method, address, id, token string
 	}
 	if form != nil {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", r.URL.Scheme+"://"+r.URL.Host)
 	}
 	response, err := browser.Do(r)
 	if err != nil {

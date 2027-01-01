@@ -734,9 +734,10 @@ text. `/v1` and `/metrics` accept only Bearer tokens.
 - `POST /dashboard/queues/{name}/pause`, `.../resume`,
   `POST /dashboard/schedules/{name}/pause`, `.../resume`, `.../run`,
   `POST /dashboard/jobs/{id}/cancel`, `.../retry` and `.../delete` make a
-  change for a form submitted from those pages, then answer 303. Requests from
-  other sites or without the form's token return 403, as does every change in
-  `read-only` mode.
+  change for a form submitted from those pages, then answer 303. Forms must
+  include a matching cookie and token, plus `Sec-Fetch-Site: same-origin`
+  or, when that header is absent, an `Origin` matching the host. Failed
+  checks and all changes in `read-only` mode return 403.
 
 See the [dashboard guide](../docs/dashboard.md).
 
