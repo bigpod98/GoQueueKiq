@@ -1,0 +1,66 @@
+{{define "content"}}
+{{with .Data}}
+<p class="back"><a href="{{$.Jobs .State "" ""}}">{{label .State}} jobs</a></p>
+<div class="heading">
+<div><h1><bdi>{{.Title}}</bdi></h1><p class="sub"><code>{{.ID}}</code></p></div>
+<div class="status">{{template "state" .State}}{{if and .CancelRequested (eq .State "active")}} <span class="badge paused">Cancelling</span>{{end}}</div>
+</div>
+{{$job := .}}
+{{if .Actions}}<div class="toolbar">
+{{range .Actions}}
+{{if eq . "retry"}}<form method="post" action="{{$.Path "jobs" $job.ID "retry"}}"><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button class="primary">Retry</button></form>
+{{else if eq . "cancel"}}<details class="confirm"><summary>Cancel job</summary><form method="post" action="{{$.Path "jobs" $job.ID "cancel"}}"><p>{{if eq $job.State "active"}}The worker stops the job after its next heartbeat.{{else}}The job will not run.{{end}} You can retry it later.</p><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button class="danger">Yes, cancel it</button></form></details>
+{{else if eq . "delete"}}<details class="confirm"><summary>Delete job</summary><form method="post" action="{{$.Path "jobs" $job.ID "delete"}}"><p>This removes the job and its args for good.</p><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button class="danger">Yes, delete it</button></form></details>
+{{end}}
+{{end}}</div>{{end}}
+
+{{if and .Progress (not .State.Terminal)}}<section class="panel pad">
+<h2>Progress</h2>
+<p class="progress"><progress max="100" value="{{percent .Progress.Fraction}}">{{percent .Progress.Fraction}}%</progress> <strong>{{percent .Progress.Fraction}}%</strong></p>
+<p>{{if .Hidden.Progress}}{{template "hidden"}} {{else}}{{with .Progress.Message}}<bdi>{{.}}</bdi> {{end}}{{end}}<span class="muted">Reported {{($.Moment .Progress.UpdatedAt).Distance}}</span></p>
+</section>{{end}}
+
+{{with .LastError}}<section class="panel pad{{if or (eq $job.State "dead") (eq $job.State "retrying")}} failed{{end}}">
+<h2>Last error</h2>
+<p><code>{{.Code}}</code> <span class="muted">Attempt {{.Attempt}}, {{($.Moment .At).Distance}}</span></p>
+{{if $job.Hidden.Error}}<p>{{template "hidden"}}</p>{{else if .Message}}<pre>{{.Message}}</pre>{{end}}
+</section>{{end}}
+
+{{with .LastDeferral}}<section class="panel pad">
+<h2>Last deferral</h2>
+<p><code>{{.Code}}</code> <span class="muted">{{($.Moment .At).Distance}}</span></p>
+{{if $job.Hidden.Deferral}}<p>{{template "hidden"}}</p>{{else if .Message}}<pre>{{.Message}}</pre>{{end}}
+</section>{{end}}
+
+<div class="columns">
+<section class="panel pad">
+<h2>Details</h2>
+<dl class="fields">
+<dt>Type</dt><dd>{{.Type}}</dd>
+<dt>Queue</dt><dd><a href="{{$.Jobs .State .Queue ""}}">{{.Queue}}</a></dd>
+<dt>Attempt</dt><dd>{{.Attempt}} of {{.MaxAttempts}}</dd>
+<dt>Deferrals</dt><dd>{{.Deferrals}} of {{.MaxDeferrals}}</dd>
+<dt>Timeout</dt><dd>{{with .Timeout}}{{.}} per attempt{{else}}None{{end}}</dd>
+{{if .Requires}}<dt>Required labels</dt><dd>{{range $key, $value := .Requires}}<code class="chip">{{$key}}={{$value}}</code> {{end}}</dd>{{end}}
+{{if .Hidden.UniqueKey}}<dt>Unique key</dt><dd>{{template "hidden"}}</dd>{{else if .UniqueKey}}<dt>Unique key</dt><dd><code><bdi>{{.UniqueKey}}</bdi></code></dd>{{end}}
+{{if .WorkerID}}<dt>Worker</dt><dd>{{.WorkerID}}{{with .Instance}}<span class="sub">{{.}}</span>{{end}}</dd>{{end}}
+</dl>
+</section>
+<section class="panel pad">
+<h2>Times</h2>
+<dl class="fields">
+<dt>Created</dt><dd>{{template "time" ($.Moment .CreatedAt)}}</dd>
+<dt>{{if or (eq .State "scheduled") (eq .State "retrying") (eq .State "deferred")}}Runs{{else}}Ready{{end}}</dt><dd>{{template "time" ($.Moment .RunAt)}}</dd>
+{{with .StartedAt}}<dt>Started</dt><dd>{{template "time" ($.Moment .)}}</dd>{{end}}
+{{if eq .State "active"}}{{with .LeaseDeadline}}<dt>Lease ends</dt><dd>{{template "time" ($.Moment .)}}</dd>{{end}}{{end}}
+{{with .FinishedAt}}<dt>Finished</dt><dd>{{template "time" ($.Moment .)}}</dd>{{end}}
+</dl>
+</section>
+</div>
+
+<section class="panel pad">
+<h2>Args</h2>
+{{if .Hidden.Args}}<p>{{template "hidden"}}</p>{{else}}{{if .Shortened}}<p class="muted">Showing the start of {{.Shortened}}.</p>{{end}}<pre>{{.Text}}</pre>{{end}}
+</section>
+{{end}}
+{{end}}

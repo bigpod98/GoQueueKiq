@@ -19,6 +19,8 @@ database and key prefix.
   hour-long jobs, idempotent enqueueing by unique key, cancellation of
   running jobs, bounded deferral when an upstream is not ready, capability
   routing by worker labels, and scoped credentials.
+- **dashboard** is an optional web interface for operators. Mount it in your
+  own application or let kiqd serve it.
 - Storage sits behind a [backend interface](backend/backend.go) with a
   conformance suite; Redis is primary and an in-memory backend serves tests.
 
@@ -216,6 +218,22 @@ replicas may share one Redis; see [the design](docs/design.md#topology) for
 which topologies kiqd and the library support.
 The container image (`make image`) runs kiqd as an unprivileged user on port
 7480 and includes the `kiq` CLI.
+
+## Web dashboard
+
+The optional [`dashboard`](docs/dashboard.md) package shows queues, jobs,
+recurring schedules and workers. Operators can run a schedule now, pause or
+resume schedules and queues, and cancel, retry or delete jobs. Mount it in an
+application that embeds the engine, behind your own authentication.
+
+```go
+pages := dashboard.New(engine, dashboard.Options{Redact: dashboard.HideData})
+mux.Handle("/admin/jobs/", http.StripPrefix("/admin/jobs", requireAdmin(pages)))
+```
+
+The handler does not authenticate anyone itself. kiqd can serve the same pages
+to admins with `--dashboard read-only` or `--dashboard read-write`. Read the
+[dashboard guide](docs/dashboard.md) before exposing either.
 
 ## Pausing a queue for maintenance
 

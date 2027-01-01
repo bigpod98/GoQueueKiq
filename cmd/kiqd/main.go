@@ -55,6 +55,7 @@ func run(args []string) error {
 	completedRetention := flags.String("completed-retention", numericEnv("KIQ_COMPLETED_RETENTION", server.DefaultCompletedRetention.String()), "keep completed and cancelled jobs (KIQ_COMPLETED_RETENTION)")
 	deadRetention := flags.String("dead-retention", numericEnv("KIQ_DEAD_RETENTION", server.DefaultDeadRetention.String()), "keep dead jobs (KIQ_DEAD_RETENTION)")
 	argsLimit := flags.String("args-limit", numericEnv("KIQ_ARGS_LIMIT", strconv.Itoa(kiq.DefaultArgsLimit)), "maximum job args in bytes (KIQ_ARGS_LIMIT)")
+	dashboardMode := flags.String("dashboard", env("KIQ_DASHBOARD", dashboardOff), "serve the web dashboard at /dashboard/ to unrestricted admins: off, read-only or read-write (KIQ_DASHBOARD)")
 	logFormat := flags.String("log-format", env("KIQ_LOG_FORMAT", "text"), "log format: text or json (KIQ_LOG_FORMAT)")
 	showVersion := flags.Bool("version", false, "print the version")
 	if err := flags.Parse(args); err != nil {
@@ -82,6 +83,10 @@ func run(args []string) error {
 	limit, err := strconv.Atoi(*argsLimit)
 	if err != nil || limit <= 0 {
 		return errors.New("--args-limit (KIQ_ARGS_LIMIT) must be a positive integer")
+	}
+
+	if *dashboardMode != dashboardOff && *dashboardMode != dashboardReadOnly && *dashboardMode != dashboardReadWrite {
+		return errors.New("--dashboard (KIQ_DASHBOARD) must be off, read-only or read-write")
 	}
 
 	var handler slog.Handler
@@ -130,7 +135,7 @@ func run(args []string) error {
 
 	httpServer := &http.Server{
 		Addr:              *listen,
-		Handler:           server.NewHandler(engine, credentials, log),
+		Handler:           withDashboard(*dashboardMode, engine, server.NewHandler(engine, credentials, log), log),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// Long polls hold responses for up to kiq.MaxWaitSeconds.
@@ -140,7 +145,7 @@ func run(args []string) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() {
-		log.Info("kiqd listening", "address", *listen, "backend", *backendName, "tls", *tlsCert != "", "version", version)
+		log.Info("kiqd listening", "address", *listen, "backend", *backendName, "tls", *tlsCert != "", "dashboard", *dashboardMode, "version", version)
 		if *tlsCert != "" {
 			serveErr <- httpServer.ListenAndServeTLS(*tlsCert, *tlsKey)
 		} else {

@@ -1,0 +1,34 @@
+{{- define "time"}}<time datetime="{{.ISO}}">{{.UTC}}</time> <span class="muted nowrap">{{.Distance}}</span>{{end -}}
+{{- define "state"}}<span class="badge {{.}}">{{label .}}</span>{{end -}}
+{{- define "hidden"}}<span class="muted">Hidden</span>{{end -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · GoQueueKiq</title>
+<link rel="icon" type="image/svg+xml" href="{{.Asset "icon.svg"}}">
+<link rel="stylesheet" href="{{.Asset "style.css"}}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+<div class="bar">
+<a class="brand" href="{{.Root}}"><img src="{{.Asset "icon.svg"}}" alt="" width="24" height="24">GoQueueKiq</a>
+<nav aria-label="Dashboard">
+<a href="{{.Root}}"{{if eq .Section "overview"}} aria-current="page"{{end}}>Overview</a>
+<a href="{{.Path "queues"}}"{{if eq .Section "queues"}} aria-current="page"{{end}}>Queues</a>
+<a href="{{.Path "jobs"}}"{{if eq .Section "jobs"}} aria-current="page"{{end}}>Jobs</a>
+<a href="{{.Path "schedules"}}"{{if eq .Section "schedules"}} aria-current="page"{{end}}>Schedules</a>
+<a href="{{.Path "workers"}}"{{if eq .Section "workers"}} aria-current="page"{{end}}>Workers</a>
+</nav>
+{{if .ReadOnly}}<span class="tag">Read-only</span>{{end}}
+</div>
+</header>
+<main id="main">
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{template "content" .}}
+</main>
+<footer>As of <time datetime="{{.Now.Format "2006-01-02T15:04:05Z"}}">{{.Now.Format "2006-01-02 15:04:05"}} UTC</time>. Reload the page to update it.</footer>
+</body>
+</html>

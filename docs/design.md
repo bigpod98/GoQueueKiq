@@ -29,6 +29,8 @@ worker groups. Use distinct instances for processes sharing an ID.
 roles and queue restrictions are needed. Only the gateway needs storage
 access on their behalf. The CLI, HTTP health checks and Prometheus endpoint
 require a running HTTP handler. Embedding the client alone exposes none.
+An application can mount the optional [dashboard](#dashboard) in its own
+HTTP server instead.
 
 **Shared storage.** Each process opens its own Redis connection to the same
 database and prefix. In-memory callers must share one backend object in one
@@ -100,6 +102,8 @@ producer (e.g. a media API) ─────HTTP──┐                   ┌�
 - **worker** is the runtime that fetches jobs, runs handlers with bounded
   concurrency, heartbeats, and reports outcomes.
 - **kiq** (`cmd/kiq`) is the operator CLI.
+- **dashboard** is an optional web interface for an engine, as an
+  `http.Handler`. See [Dashboard](#dashboard).
 
 The sections below use kiqd as the HTTP deployment example. The same
 engine policies and backend semantics apply to embedded clients.
@@ -885,6 +889,35 @@ Engines from before queue pause do not check it and keep leasing
 from paused queues; upgrade every replica before relying on a pause.
 Redis creates the `paused` hash on the first pause.
 
+### Dashboard
+
+The `dashboard` package serves the engine's summaries, jobs and schedules as HTML.
+Operators can pause or resume queues and schedules, run a schedule now, and
+cancel, retry or delete jobs. The dashboard calls the engine through a
+`LocalClient`, so timeouts, error codes and failure logs are the same as for
+other embedded callers, and job data never includes lease IDs. It holds no
+queue policy: it offers the changes a job's state usually permits, and the
+engine accepts or refuses each one. Core packages do not import it.
+
+The handler leaves authentication to its caller and shows all queues. Hooks
+in `dashboard.Options` let the application refuse changes, redact jobs and
+supply titles for each request. Redaction happens before rendering. Hooks that
+decide or label receive the stored job.
+
+Changes need POST, a same-origin request according to the browser's headers,
+and a token that matches a cookie. Both checks apply because a session cookie
+or a cached password accompanies forms submitted by other sites. The token is
+random per browser, so replicas share no secret. Pages contain no scripts or
+inline styles, and the content security policy forbids them. Links and
+redirects are relative, so the handler needs no knowledge of its mount path.
+
+kiqd serves the dashboard at `/dashboard/` only when `--dashboard` is
+`read-only` or `read-write`. It accepts HTTP Basic authentication with a
+credential ID and its token, for credentials with the `admin` role and
+unrestricted queue access. Scoped admins are refused because the pages show
+global data. The API itself accepts only Bearer tokens. See the
+[dashboard guide](dashboard.md) for mounting and options.
+
 ### Server shutdown and configuration
 
 On SIGTERM kiqd stops maintenance and interrupts fetches through a separate
@@ -973,6 +1006,9 @@ Warnings include only the matched route pattern and actual socket peer IP
 request URLs, or concrete paths containing lease credentials. Forwarded and
 X-Forwarded-For headers are ignored: behind a proxy the peer is the proxy.
 Authorization failures (403) and router errors are not authentication warnings.
+Neither is a [dashboard](#dashboard) request without credentials, which
+is how a browser learns to ask for them. Rejected dashboard credentials share
+the handler's sample.
 Configure proxy access logs separately to redact credentials too.
 
 ### HTTP routing errors
@@ -1492,7 +1528,6 @@ replacement if processing is still needed.
 
 ## Not yet built
 
-- A web dashboard (deferred; the CLI and `/metrics` cover operations).
 - Job dependencies and batches, rate limits.
 - Resource-weighted concurrency (GPU slots, disk budgets) in the worker;
   workers can reserve disk space themselves.

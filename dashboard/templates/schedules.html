@@ -1,0 +1,23 @@
+{{define "content"}}
+<h1>Recurring jobs</h1>
+{{if .Data}}
+<div class="panel"><table class="even">
+<thead><tr><th scope="col">Schedule</th><th scope="col">Timing</th><th scope="col">Next run</th><th scope="col">Last run</th>{{if .Token}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>
+<tbody>
+{{range .Data}}<tr id="schedule-{{.Name}}">
+<th scope="row">{{.Name}}<span class="sub">{{.Type}} on <a href="{{$.Jobs "pending" .Queue ""}}">{{.Queue}}</a></span></th>
+<td data-label="Timing">{{if .Cron}}<code>{{.Cron}}</code><span class="sub">{{.TimeZone}}</span>{{else}}Every {{number .IntervalSeconds}} {{if eq .IntervalSeconds 1}}second{{else}}seconds{{end}}{{end}}
+<span class="sub">{{if .AllowOverlap}}Overlap allowed{{else}}Skip overlap{{end}} · {{if .SkipMissed}}Skip missed runs{{else}}Catch up once{{end}}</span></td>
+<td data-label="Next run">{{with .NextRun}}{{template "time" ($.Moment .)}}{{else}}<span class="badge paused">Paused</span>{{end}}</td>
+<td data-label="Last run">{{with .LastRun}}{{template "time" ($.Moment .)}}{{else}}<span class="muted">Never</span>{{end}}
+{{with .LastJobID}}<a class="sub" href="{{$.Path "jobs" .}}"><code>{{.}}</code></a>{{end}}</td>
+{{if $.Token}}<td class="actions">
+{{if .CanToggle}}<form method="post" action="{{$.Path "schedules" .Name (or (and .Paused "resume") "pause")}}"><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button aria-label="{{if .Paused}}Resume{{else}}Pause{{end}} {{.Name}}">{{if .Paused}}Resume{{else}}Pause{{end}}</button></form>{{end}}
+{{if .CanRun}}<form method="post" action="{{$.Path "schedules" .Name "run"}}"><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button class="primary" aria-label="Run {{.Name}} now">Run now</button></form>{{end}}
+</td>{{end}}
+</tr>{{end}}
+</tbody>
+</table></div>
+<p class="muted">Run now queues one job even while paused. It respects the overlap setting and leaves the next automatic run unchanged.</p>
+{{else}}<p class="empty">No recurring jobs yet. Register a schedule with the Go client or <code>kiq schedule-register</code>.</p>{{end}}
+{{end}}
