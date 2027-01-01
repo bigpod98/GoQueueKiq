@@ -299,9 +299,12 @@ advances only the cursor. Every write has a fresh version, including
 recreation. A racing tick, pause or update invalidates a stale proposal.
 A transport replay also cannot reuse a consumed version, even after the job
 finishes or disappears. Schedule occurrences use this version check in
-place of an enqueue receipt. The normal replay cutoff still rejects stale
-job creation. A stored time records how far automatic evaluation has
-advanced, so changing cadence or resuming on a slower host cannot rewind it.
+place of an enqueue receipt. Creating a schedule has no previous version to
+check, so storage keeps a receipt keyed by its name and initial version.
+A replay returns the original success without restoring a removed schedule.
+The normal replay cutoff rejects stale job and schedule creation. A stored
+time records how far automatic evaluation has advanced, so changing cadence
+or resuming on a slower host cannot rewind it.
 A fast host can still enqueue early or skip work. Redis retains schedules
 across engine restarts. Memory needs the same live backend object.
 
@@ -331,7 +334,8 @@ HTTP requests; a repeated HTTP enqueue creates a fresh operation, with
 
 Each maintenance tick proposes a replay cutoff 24 hours before the engine's
 UTC time. Storage keeps the greatest cutoff seen. If the original operation
-time (`CreatedAt` for enqueue, `Now` for claim) is strictly before the cutoff,
+time (`CreatedAt` for enqueue, `Now` for claim,
+`Through` for initial schedule registration) is strictly before the cutoff,
 storage returns `backend.ErrOperationExpired` without mutation, even after
 receipt deletion. Each tick removes at most its limit of older receipts,
 oldest first; cleanup backlogs do not weaken fencing. Both backends keep
@@ -346,7 +350,8 @@ A stale operation returns HTTP 503 `unavailable`. If fresh requests fail
 too, see [Recovering from a future replay cutoff](#recovering-from-a-future-replay-cutoff).
 
 Receipt storage adds one response snapshot per enqueue or completed
-claim operation during this window, including empty polls. Repairing damaged
+claim operation during this window, including empty polls, and one small
+receipt per schedule creation. Repairing damaged
 Redis indexes can also add small rewind receipts with the same cutoff. Size Redis for
 that traffic and keep the no-eviction requirement. Upgrade all writers
 before relying on replay safety; older scripts do not honor receipts. Existing
@@ -1033,7 +1038,7 @@ outside the backend contract.
 | `unique:<key>` | string | ID of the unfinished job holding the key; a lookup checks that job still holds it |
 | `stat:processed`, `stat:failed`, `stat:deferred` | string | Lifetime counters |
 | `workers`, `workers:seen` | hash, sorted set | Latest worker descriptions and last-seen times |
-| `receipt:<operation>:<id>` | string | Immutable enqueue or claim response snapshot, or a `rewind` continuation keyed by claim identity, call number and starting position |
+| `receipt:<operation>:<id>` | string | Immutable enqueue, claim or schedule creation response, or a `rewind` continuation keyed by claim identity, call number and starting position |
 | `receipts` | sorted set | Receipt identities scored by original operation time |
 | `replay:before` | string | Monotonic operation-time cutoff, retained after receipt cleanup |
 | `tick:after` | hash | Per-state job ID to resume after when a legacy payload changed repeatedly during validation |

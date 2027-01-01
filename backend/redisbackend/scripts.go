@@ -1139,11 +1139,17 @@ return {data, redis.call('HGET', p .. 'schedule:templates', ARGV[2])}
 
 // ARGV: prefix, name, expected version, replacement JSON (empty to remove),
 // next run, template, check job ID, busy replacement JSON, busy next run,
-// optional job ID, state, queue, runAt, createdAt, field/value pairs...
+// creation key and time, optional job ID, state, queue, runAt, createdAt, field/value pairs...
 // Only the small metadata record passes through cjson. Job arguments stay opaque.
 const changeScheduleScript = insertJob + `
 local name, expected, data, due = ARGV[2], ARGV[3], ARGV[4], ARGV[5]
 local records, templates, times = p .. 'schedules', p .. 'schedule:templates', p .. 'schedule:due'
+local create, at = ARGV[10], ARGV[11]
+if create ~= '' then
+  local cached, err, hit = operationReplay(create, at)
+  if err then return fail(err) end
+  if hit then return cached end
+end
 local old = redis.call('HGET', records, name)
 if (old and cjson.decode(old).version ~= expected) or (not old and expected ~= '') then
   return fail('schedule_changed')
@@ -1162,16 +1168,17 @@ if ARGV[7] ~= '' then
     data, due, apply = ARGV[8], ARGV[9], 0
   end
 end
-if apply == 1 and ARGV[10] then
-  local id = ARGV[10]
-  local _, err, hit = operationReplay('enqueue:' .. id, ARGV[14])
+if apply == 1 and ARGV[12] then
+  local id = ARGV[12]
+  local _, err, hit = operationReplay('enqueue:' .. id, ARGV[16])
   if err then return fail(err) end
   if hit or redis.call('EXISTS', jobkey(id)) == 1 then return fail('schedule_changed') end
-  insertJob(id, ARGV[11], ARGV[12], ARGV[13], 15)
+  insertJob(id, ARGV[13], ARGV[14], ARGV[15], 17)
 end
 redis.call('HSET', records, name, data)
 redis.call('HSET', templates, name, ARGV[6])
 if due == '' then redis.call('ZREM', times, name)
 else redis.call('ZADD', times, due, name) end
+if create ~= '' then return remember(create, at, apply) end
 return apply
 `

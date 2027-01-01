@@ -269,8 +269,10 @@ func TestScheduleOmittedArgsWithSmallLimit(t *testing.T) {
 	e := server.NewEngine(server.Config{Backend: memory.New(), ArgsLimit: 1, Now: func() time.Time { return now }})
 	req := scheduleRequest()
 	req.Job.Args = nil
-	if _, err := e.RegisterSchedule(t.Context(), req); err != nil {
-		t.Fatal(err)
+	for _, c := range []integrationClient{remoteIntegrationClient(t, e), localIntegrationClient(t, e, "embedded")} {
+		if _, err := c.RegisterSchedule(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
 	}
 	now = now.Add(time.Second)
 	tickRecurring(t, e, 1)

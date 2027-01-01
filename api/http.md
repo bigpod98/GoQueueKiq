@@ -178,7 +178,9 @@ job returns to `pending`.
 
 Only `queue` and `type` are required. `args` accepts UTF-8 JSON up to
 `--args-limit` bytes (1 MiB) and 9,997 nested arrays or objects. Each array
-or object counts as one level, including the outermost. Omitted args are `null`. `maxAttempts` is
+or object counts as one level, including the outermost. Omitted args default
+to `null`. The Go client omits empty args for both enqueue and schedule
+registration. `maxAttempts` is
 1–1000 (omitted or 0 selects 25); `maxDeferrals` is 1–10000
 (omitted or 0 selects 100); `timeoutSeconds` is 0–604800 (0 means no limit).
 `uniqueKey`, when supplied and nonempty, must be printable valid UTF-8 and
@@ -615,7 +617,9 @@ The three action POSTs require `{}` and return 200. Pause and resume are
 idempotent. A manual run honors overlap policy and can return 409
 `schedule_busy`. A separate request may enqueue another job. Inspect the
 last run before repeating after a lost response. An action or removal
-racing another change can return 409 `schedule_changed`. A missing name
+racing another change can return 409 `schedule_changed`. Storage retries of
+the original creation cannot restore a removed schedule. A separate HTTP
+registration can create the schedule again. A missing name
 returns 404 `not_found`. Invalid names, definitions and action bodies
 return 400 `invalid_request` without mutation.
 

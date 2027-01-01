@@ -115,7 +115,7 @@ type Deferral struct {
 type EnqueueRequest struct {
 	Queue string          `json:"queue"`
 	Type  string          `json:"type"`
-	Args  json.RawMessage `json:"args"`
+	Args  json.RawMessage `json:"args,omitempty"`
 	// UniqueKey makes enqueueing idempotent: while a job with the key is
 	// unfinished, enqueueing again returns that job instead of a new one.
 	UniqueKey string `json:"uniqueKey,omitempty"`

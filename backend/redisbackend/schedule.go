@@ -80,11 +80,11 @@ func (b *Backend) ChangeSchedule(ctx context.Context, change backend.ScheduleCha
 	if err != nil {
 		return false, err
 	}
-	var template string
+	var template, through string
 	if change.Next != nil {
-		template = change.Next.Template
+		template, through = change.Next.Template, ms(change.Next.Through)
 	}
-	args := []any{change.Name, change.Expected, next, due, template, change.CheckID, busy, busyDue}
+	args := []any{change.Name, change.Expected, next, due, template, change.CheckID, busy, busyDue, change.CreationKey(), through}
 	if job := change.Job; job != nil {
 		args = append(args, job.ID, string(job.State), job.Queue, ms(job.RunAt), ms(job.CreatedAt))
 		args = append(args, encodeJob(*job)...)

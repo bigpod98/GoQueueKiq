@@ -110,9 +110,10 @@ func testConcurrentOccurrence(t *testing.T, b backend.Backend) {
 	at := t0
 	s := backend.ScheduleRecord{
 		Schedule: kiq.Schedule{Name: "race", Queue: "q", Type: "test.job", NextRun: &at, IntervalSeconds: 1},
-		Version:  "original", Template: "opaque",
+		Version:  "original", Template: "opaque", Through: t0.Add(-time.Second),
 	}
-	if _, err := b.ChangeSchedule(ctx, backend.ScheduleChange{Name: s.Name, Next: &s}); err != nil {
+	create := backend.ScheduleChange{Name: s.Name, Next: &s}
+	if _, err := b.ChangeSchedule(ctx, create); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -162,5 +163,26 @@ func testConcurrentOccurrence(t *testing.T, b backend.Backend) {
 	_, err = b.ChangeSchedule(ctx, win)
 	wantErr(t, err, backend.ErrScheduleChanged)
 	_, err = b.Get(ctx, got.ID)
+	wantErr(t, err, backend.ErrNotFound)
+
+	// Lose the original registration response, then replay it after the
+	// occurrence ran, the job was deleted and the schedule was removed.
+	if _, err := b.ChangeSchedule(ctx, backend.ScheduleChange{Name: s.Name, Expected: record.Version}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := b.ChangeSchedule(ctx, create); err != nil || !ok {
+		t.Fatalf("replayed registration: %v %v", ok, err)
+	}
+	_, err = b.Schedule(ctx, s.Name)
+	wantErr(t, err, backend.ErrNotFound)
+	if names, err := b.DueSchedules(ctx, at, 1); err != nil || len(names) != 0 {
+		t.Fatalf("replayed registration made an occurrence due: %v %v", names, err)
+	}
+	if _, err := b.Tick(ctx, backend.Tick{Now: t0, ReplayBefore: t0}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.ChangeSchedule(ctx, create)
+	wantErr(t, err, backend.ErrOperationExpired)
+	_, err = b.Schedule(ctx, s.Name)
 	wantErr(t, err, backend.ErrNotFound)
 }

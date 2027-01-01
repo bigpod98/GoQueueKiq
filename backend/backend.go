@@ -17,8 +17,8 @@ import (
 // Errors returned by backends. Implementations may wrap them.
 var (
 	ErrNotFound = errors.New("job not found")
-	// ErrOperationExpired rejects an enqueue or claim older than the
-	// monotonic replay cutoff advanced by Tick. It never changes job state.
+	// ErrOperationExpired rejects an enqueue, claim or schedule creation
+	// older than the monotonic replay cutoff advanced by Tick.
 	ErrOperationExpired = errors.New("operation replay window expired")
 	// ErrLeaseLost means the job is not active under the presented lease,
 	// because it expired, was superseded, or the job finished, and the call

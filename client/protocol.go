@@ -161,8 +161,13 @@ func validateResponse(data []byte, out any, status int, method, path string) err
 		if err := requireCollection("schedules"); err != nil {
 			return err
 		}
-		for _, schedule := range value.Schedules {
-			if err := validateSchedule(schedule); err != nil {
+		// Check presence on every entry, including false policy flags.
+		var entries []json.RawMessage
+		if err := json.Unmarshal(fields["schedules"], &entries); err != nil || len(entries) != len(value.Schedules) {
+			return errors.New("invalid schedule list")
+		}
+		for i, raw := range entries {
+			if err := validateResponse(raw, &value.Schedules[i], status, method, path); err != nil {
 				return err
 			}
 		}

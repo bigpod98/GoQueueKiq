@@ -66,7 +66,12 @@ func TestEndpointSuccessContracts(t *testing.T) {
 			strings.Replace(schedule, deadline, "null", 1),
 			strings.Replace(schedule, `"intervalSeconds":60`, `"cron":"* * * * *"`, 1),
 		}},
-		{"schedules", func(c *Client) error { _, e := c.Schedules(t.Context()); return e }, `{"schedules":[` + schedule + `]}`, []int{200}, []string{`{"schedules":[{}]}`}},
+		{"schedules", func(c *Client) error { _, e := c.Schedules(t.Context()); return e }, `{"schedules":[` + schedule + `]}`, []int{200}, []string{
+			`{"schedules":[{}]}`,
+			`{"schedules":[` + schedule + "," + strings.Replace(schedule, `"paused":false,`, "", 1) + `]}`,
+			`{"schedules":[` + strings.Replace(schedule, `"skipMissed":false`, `"skipMissed":null`, 1) + `]}`,
+			`{"schedules":[` + strings.Replace(schedule, `"allowOverlap":false,`, "", 1) + `]}`,
+		}},
 		{"delete", func(c *Client) error { return c.Delete(context.Background(), id) }, "", []int{204}, nil},
 	}
 	for _, tc := range tests {

@@ -51,18 +51,12 @@ func (e *Engine) scheduleTemplate(job kiq.EnqueueRequest) (string, error) {
 	if err := job.Validate(e.config.ArgsLimit); err != nil {
 		return "", invalid("%s", err)
 	}
-	// Preserve omitted args until newJob applies the default. Encoding them
-	// as an explicit null would make replay fail with an args limit below 4.
-	template := struct {
-		kiq.EnqueueRequest
-		Args json.RawMessage `json:"args,omitempty"`
-	}{job, job.Args}
 	// Keep large arguments within the validated byte limit. In particular
 	// HTML escaping can otherwise expand a valid payload up to sixfold.
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(template); err != nil {
+	if err := enc.Encode(job); err != nil {
 		return "", invalid("cannot encode schedule job")
 	}
 	return buf.String(), nil

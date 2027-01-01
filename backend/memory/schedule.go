@@ -61,6 +61,12 @@ func (b *Backend) DueSchedules(_ context.Context, now time.Time, limit int) ([]s
 func (b *Backend) ChangeSchedule(_ context.Context, change backend.ScheduleChange) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	create := change.CreationKey()
+	if create != "" {
+		if r, seen, err := b.operation(create, change.Next.Through); err != nil || seen {
+			return r.ok, err
+		}
+	}
 	if b.schedules[change.Name].Version != change.Expected {
 		return false, backend.ErrScheduleChanged
 	}
@@ -68,14 +74,13 @@ func (b *Backend) ChangeSchedule(_ context.Context, change backend.ScheduleChang
 		delete(b.schedules, change.Name)
 		return true, nil
 	}
+	next, applied := change.Next, true
 	if prior := b.jobs[change.CheckID]; change.CheckID != "" && prior != nil && !prior.State.Terminal() {
 		if change.IfBusy == nil {
 			return false, backend.ErrScheduleBusy
 		}
-		b.schedules[change.Name] = cloneSchedule(*change.BusyRecord())
-		return false, nil
-	}
-	if job := change.Job; job != nil {
+		next, applied = change.BusyRecord(), false
+	} else if job := change.Job; job != nil {
 		if _, seen, err := b.operation("enqueue:"+job.ID, job.CreatedAt); err != nil {
 			return false, err
 		} else if seen || b.jobs[job.ID] != nil {
@@ -83,6 +88,9 @@ func (b *Backend) ChangeSchedule(_ context.Context, change backend.ScheduleChang
 		}
 		b.insert(*job)
 	}
-	b.schedules[change.Name] = cloneSchedule(*change.Next)
-	return true, nil
+	b.schedules[change.Name] = cloneSchedule(*next)
+	if create != "" {
+		b.remember(create, change.Next.Through, kiq.Job{}, applied)
+	}
+	return applied, nil
 }
