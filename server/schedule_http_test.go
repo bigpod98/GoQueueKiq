@@ -91,6 +91,28 @@ func TestScheduleClients(t *testing.T) {
 	}
 }
 
+func TestScheduleHTTPArgsLimit(t *testing.T) {
+	const args = `"<&>"`
+	e := server.NewEngine(server.Config{Backend: memory.New(), ArgsLimit: len(args)})
+	c := remoteIntegrationClient(t, e)
+	req := scheduleRequest()
+	req.Job.Args = json.RawMessage(args)
+	if _, err := c.RegisterSchedule(t.Context(), req); err != nil {
+		t.Fatalf("register at argument limit: %v", err)
+	}
+	req.Job.Args = json.RawMessage(`"<&>!"`)
+	if _, err := c.RegisterSchedule(t.Context(), req); !client.IsCode(err, kiq.CodeInvalidRequest) {
+		t.Fatalf("register over argument limit: %v", err)
+	}
+	s, err := c.RunSchedule(t.Context(), req.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job, err := e.Get(t.Context(), s.LastJobID); err != nil || string(job.Args) != args {
+		t.Fatalf("scheduled job: %+v %v", job, err)
+	}
+}
+
 func TestScheduleHTTPAuthorizationAndBodies(t *testing.T) {
 	e := server.NewEngine(server.Config{Backend: memory.New()})
 	body := `{"name":"daily","cron":"0 8 * * *","job":{"queue":"public","type":"mail"}}`
