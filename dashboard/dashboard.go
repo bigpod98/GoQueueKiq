@@ -64,8 +64,9 @@ type Options struct {
 	// decide which buttons to show, so it must be cheap and free of side
 	// effects. It is not called in read-only mode.
 	Authorize func(r *http.Request, change Change) bool
-	// Changed is called after the engine accepted a change, for example to
-	// write an audit record.
+	// Changed is called after the engine accepts a request, for example to
+	// write an audit record. This includes successful no-ops such as
+	// cancelling a job that has already finished.
 	Changed func(r *http.Request, change Change)
 	// Titles returns display titles by job ID, for applications whose job
 	// types say little. It is called once per page with all of its jobs, so

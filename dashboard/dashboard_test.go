@@ -561,6 +561,9 @@ func TestStaleChanges(t *testing.T) {
 		t.Errorf("%d changes, job %+v", changes, s.stored(pending.ID))
 	}
 	contains(t, s.do(s.request(http.MethodPost, "/jobs/"+completed+"/cancel", token)), "already finished")
+	if changes != 1 {
+		t.Errorf("expected one accepted request, got %d", changes)
+	}
 }
 
 type failingBackend struct{ backend.Backend }
@@ -574,6 +577,9 @@ func (failingBackend) Queues(context.Context, time.Time) ([]kiq.QueueStats, erro
 func (failingBackend) Get(context.Context, string) (kiq.Job, error) { return kiq.Job{}, errStorage }
 func (failingBackend) List(context.Context, backend.ListQuery) (kiq.JobList, error) {
 	return kiq.JobList{}, errStorage
+}
+func (failingBackend) Schedules(context.Context) ([]kiq.Schedule, error) {
+	return nil, errStorage
 }
 func (failingBackend) Workers(context.Context, time.Time) ([]kiq.WorkerInfo, error) {
 	return nil, errStorage
@@ -593,7 +599,7 @@ func TestStorageFailure(t *testing.T) {
 			t.Errorf("%s: %d %s", result.Request.URL, result.StatusCode, result.body)
 		}
 	}
-	for _, path := range []string{"/", "/queues", "/jobs", "/jobs/0", "/workers"} {
+	for _, path := range []string{"/", "/queues", "/jobs", "/jobs/0", "/workers", "/schedules"} {
 		check(s.do(s.request(http.MethodGet, path, nil)))
 	}
 	token := kiq.NewToken()

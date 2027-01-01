@@ -37,7 +37,7 @@ func withDashboard(mode string, engine *server.Engine, api *server.Handler, log 
 			if change.Job != nil {
 				fields = append(fields, "job", change.Job.ID)
 			}
-			log.Info("dashboard change", fields...)
+			log.Info("dashboard action accepted", fields...)
 		},
 	})
 	mux := http.NewServeMux()

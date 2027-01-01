@@ -54,7 +54,10 @@ dashboard.Options{
 
 `Authorize` runs before each change and also while a page is rendered, to
 leave out buttons that would fail. Keep it cheap and free of side effects.
-`Changed` runs after the engine accepted a change. `change.Job` is nil for
+`Changed` runs after the engine accepts an action, even if it had no effect
+(for example, a request to cancel a job that already finished). It records
+accepted requests, so do not use it to count state transitions.
+`change.Job` is nil for
 queue and schedule changes. Authorize schedule operations by `change.Schedule`,
 the deployment-wide name. The queue can change on re-registration, so
 `change.Queue` is empty for these actions. An application granting only
@@ -135,10 +138,9 @@ kiqd leaves the dashboard off unless you choose a mode.
 Browsers ask for a user name and password. Enter the ID of a
 [credential](../api/http.md#credentials) and its token. Type any colon in
 the ID as `%3A` because Basic authentication uses a colon as its separator.
-The credential needs
-the `admin` role and no queue restriction, as for the API's global views. It
-sees args and messages, which the API shows it too. Each change is logged with
-the credential ID.
+The credential needs the `admin` role and unrestricted queue access. As in
+the API, these admins can see job arguments and messages. kiqd logs each
+accepted action with the credential ID.
 
 **Use HTTPS outside a trusted network**, because the browser sends the token
 with every request and keeps it until it closes. If workers reach kiqd through

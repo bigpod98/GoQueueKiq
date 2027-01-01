@@ -158,8 +158,18 @@ func TestDashboardModes(t *testing.T) {
 		if !paused(engine) {
 			t.Error("the queue is not paused")
 		}
-		if entry := logs.String(); !strings.Contains(entry, `msg="dashboard change" action=pause queue=mail credential=operator`) || strings.Contains(entry, operator) {
+		if entry := logs.String(); !strings.Contains(entry, `msg="dashboard action accepted" action=pause queue=mail credential=operator`) || strings.Contains(entry, operator) {
 			t.Errorf("log: %s", entry)
+		}
+		_, err := engine.RegisterSchedule(t.Context(), kiq.ScheduleRequest{
+			Name: "digest", IntervalSeconds: 3600, Job: kiq.EnqueueRequest{Queue: "mail", Type: "send"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		visit(t, browser, http.MethodPost, s.URL+"/dashboard/schedules/digest/run", "admin%3Aone", dashboardToken("admin:one"), url.Values{"token": {token[1]}})
+		if entry := logs.String(); !strings.Contains(entry, `action=schedule-run schedule=digest credential=admin:one`) || strings.Contains(entry, dashboardToken("admin:one")) {
+			t.Errorf("schedule log: %s", entry)
 		}
 	})
 }
