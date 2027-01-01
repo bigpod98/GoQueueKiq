@@ -62,6 +62,9 @@ func TestEndpointSuccessContracts(t *testing.T) {
 			}},
 		{"schedule", func(c *Client) error { _, e := c.ResumeSchedule(t.Context(), "audit"); return e }, schedule, []int{200}, []string{
 			strings.Replace(schedule, "audit", "other", 1),
+			strings.Replace(schedule, `"intervalSeconds":60`, `"intervalSeconds":2147483648`, 1),
+			strings.Replace(schedule, `"nextRun"`, `"lastRun":`+deadline+`,"lastJobId":"bad","nextRun"`, 1),
+			strings.Replace(schedule, `"nextRun"`, `"lastRun":`+deadline+`,"lastJobId":"`+strings.Repeat("x", 32)+`","nextRun"`, 1),
 			strings.Replace(schedule, `"paused":false`, `"paused":null`, 1),
 			strings.Replace(schedule, deadline, "null", 1),
 			strings.Replace(schedule, `"intervalSeconds":60`, `"cron":"* * * * *"`, 1),

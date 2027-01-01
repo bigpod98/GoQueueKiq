@@ -45,8 +45,11 @@ func validID(id string, size int) bool {
 	return err == nil
 }
 
+// ValidJobID reports whether id contains 32 hexadecimal digits.
+func ValidJobID(id string) bool { return validID(id, 32) }
+
 func ValidateJob(job kiq.Job) error {
-	if !validID(job.ID, 32) || !kiq.ValidName(job.Queue) || !kiq.ValidName(job.Type) || !job.State.Valid() {
+	if !ValidJobID(job.ID) || !kiq.ValidName(job.Queue) || !kiq.ValidName(job.Type) || !job.State.Valid() {
 		return errors.New("missing or invalid job identity or state")
 	}
 	return nil

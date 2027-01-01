@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -197,9 +198,10 @@ func validateResponse(data []byte, out any, status int, method, path string) err
 
 func validateSchedule(s kiq.Schedule) error {
 	if !kiq.ValidName(s.Name) || !kiq.ValidName(s.Queue) || !kiq.ValidName(s.Type) ||
+		(s.LastJobID != "" && !clientutil.ValidJobID(s.LastJobID)) ||
 		s.Paused != (s.NextRun == nil) || (s.LastRun == nil) != (s.LastJobID == "") ||
 		!((s.Cron != "" && s.TimeZone != "" && s.IntervalSeconds == 0) ||
-			(s.Cron == "" && s.TimeZone == "" && s.IntervalSeconds > 0)) {
+			(s.Cron == "" && s.TimeZone == "" && s.IntervalSeconds > 0 && s.IntervalSeconds <= math.MaxInt32)) {
 		return errors.New("invalid schedule")
 	}
 	return nil
