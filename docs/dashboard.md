@@ -119,9 +119,11 @@ Changes are made only by POST. Each one passes two checks.
   `__Host-kiq-dashboard` when Go terminates TLS). The cookie is `HttpOnly`
   and `SameSite=Lax`. Replicas need no shared secret.
 
-Proxies must preserve the original `Host`, `Sec-Fetch-Site` and `Origin`
-headers. If the application also checks form tokens, make sure the checks
-are compatible with the dashboard’s own forms.
+When a proxy terminates TLS and forwards plain HTTP, the dashboard sees
+an HTTP request and uses `kiq-dashboard`. Serve the public endpoint only
+over HTTPS. Preserve the original `Host`, `Sec-Fetch-Site` and `Origin`
+headers through the proxy. If the application also checks form tokens,
+make sure the checks are compatible with the dashboard’s own forms.
 
 Every response sets a `Content-Security-Policy` that allows only the
 dashboard's own stylesheet, icon and forms. It forbids scripts and framing.
