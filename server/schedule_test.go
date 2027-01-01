@@ -244,6 +244,9 @@ func TestCronOccurrences(t *testing.T) {
 		{"1,15-55/20 * * * 7", "UTC", "2026-01-04T00:15:12Z", "2026-01-04T00:35:00Z"},
 		{"30 2 * * *", "America/New_York", "2026-03-08T05:00:00Z", "2026-03-09T06:30:00Z"},
 		{"30 1 * * *", "America/New_York", "2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z"},
+		// Chicago's old offset included seconds. The switch to standard
+		// time repeated noon before the next old-style minute boundary.
+		{"0 12 * * *", "America/Chicago", "1883-11-18T17:59:58Z", "1883-11-18T18:00:00Z"},
 		{"0 8 * * *", "Asia/Kathmandu", "2026-01-01T00:00:00Z", "2026-01-01T02:15:00Z"},
 		{"0 0 29 2 *", "UTC", "2096-02-29T00:00:00Z", "2104-02-29T00:00:00Z"},
 		{"0 0 31 * 0", "UTC", "2026-01-01T00:00:00Z", "2026-01-04T00:00:00Z"},

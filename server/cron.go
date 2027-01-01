@@ -118,20 +118,18 @@ func (r cronRule) next(after time.Time) (time.Time, error) {
 	t := after.UTC().Truncate(time.Second).Add(time.Second)
 	for t.Before(end) {
 		local := t.In(r.zone)
-		jump := 1
-		if local.Second() != 0 {
-			t = t.Add(time.Duration(60-local.Second()) * time.Second)
-			continue
-		}
+		jump := time.Minute
 		switch {
+		case local.Second() != 0:
+			jump = time.Duration(60-local.Second()) * time.Second
 		case !r.month.has(int(local.Month())) || !r.matchesDay(local):
-			jump = (24-local.Hour())*60 - local.Minute()
+			jump = time.Duration((24-local.Hour())*60-local.Minute()) * time.Minute
 		case !r.hour.has(local.Hour()):
-			jump = 60 - local.Minute()
+			jump = time.Duration(60-local.Minute()) * time.Minute
 		case r.minute.has(local.Minute()):
 			return t, nil
 		}
-		next := t.Add(time.Duration(jump) * time.Minute)
+		next := t.Add(jump)
 		if _, change := local.ZoneBounds(); change.After(t) && change.Before(next) {
 			next = change.UTC()
 		}
