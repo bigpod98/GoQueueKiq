@@ -10,7 +10,7 @@
 {{range .Actions}}
 {{if eq . "retry"}}<form method="post" action="{{$.Path "jobs" $job.ID "retry"}}"><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button class="primary">Retry</button></form>
 {{else if eq . "cancel"}}<details class="confirm"><summary>Cancel job</summary><form method="post" action="{{$.Path "jobs" $job.ID "cancel"}}"><p>{{if eq $job.State "active"}}The worker stops the job after its next heartbeat.{{else}}The job will not run.{{end}} You can retry it later.</p><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button class="danger">Yes, cancel it</button></form></details>
-{{else if eq . "delete"}}<details class="confirm"><summary>Delete job</summary><form method="post" action="{{$.Path "jobs" $job.ID "delete"}}"><p>This removes the job and its args for good.</p><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button class="danger">Yes, delete it</button></form></details>
+{{else if eq . "delete"}}<details class="confirm"><summary>Delete job</summary><form method="post" action="{{$.Path "jobs" $job.ID "delete"}}"><p>This permanently removes the job from the queue. Replay receipts may retain its data until cleanup.</p><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button class="danger">Yes, delete it</button></form></details>
 {{end}}
 {{end}}</div>{{end}}
 
