@@ -714,6 +714,35 @@ expires by itself.
 - `GET /healthz` returns 204 while the process runs; `GET /readyz` returns
   204 when the backend answers, otherwise 503. Neither needs a token.
 
+## Dashboard
+
+With `--dashboard` set to `read-only` or `read-write`, kiqd also serves HTML
+pages for browsers under `/dashboard/`. They are not part of the v1 contract:
+paths, forms and markup can change, so programs should use the routes above.
+With the default, `off`, these paths return 404.
+
+All dashboard paths require HTTP Basic authentication with a credential's ID as
+the user name and its token as the password. Encode colons in the ID as `%3A`.
+Missing or wrong credentials
+return 401 with `WWW-Authenticate: Basic`. Credentials without the `admin` role
+or with a `queues` restriction return 403. Bodies of these errors are plain
+text. `/v1` and `/metrics` accept only Bearer tokens.
+
+- `GET /dashboard/`, `/dashboard/queues`, `/dashboard/jobs`,
+  `/dashboard/jobs/{id}`, `/dashboard/schedules` and `/dashboard/workers` return pages.
+  `GET /dashboard/assets/{file}` returns their stylesheet and icon.
+- `POST /dashboard/queues/{name}/pause`, `.../resume`,
+  `POST /dashboard/schedules/{name}/pause`, `.../resume`, `.../run`,
+  `POST /dashboard/jobs/{id}/cancel`, `.../retry` and `.../delete` make a
+  change for a form submitted from those pages, then answer 303. Forms must
+  include a matching cookie and token, plus `Sec-Fetch-Site: same-origin`
+  or, when that header is absent, an `Origin` matching the host. Failed
+  checks and all changes in `read-only` mode return 403.
+
+See the [dashboard guide](../docs/dashboard.md).
+
+## Storage retries
+
 Storage transport retries of enqueue and claim preserve their original result
 and never create another job or lease another job. These receipts are internal:
 a new HTTP request gets a new operation identity. Use `uniqueKey` to deduplicate

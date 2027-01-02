@@ -1,0 +1,17 @@
+{{define "content"}}
+<h1>Workers</h1>
+{{if .Data}}
+<div class="panel"><table>
+<thead><tr><th scope="col">Worker</th><th scope="col">Queues</th><th scope="col">Labels</th><th scope="col">Running jobs</th><th scope="col">Last seen</th></tr></thead>
+<tbody>
+{{range .Data}}<tr>
+<th scope="row">{{.WorkerID}}{{with .Instance}}<span class="sub">{{.}}</span>{{end}}</th>
+<td data-label="Queues">{{range .Queues}}<a class="chip" href="{{$.Jobs "active" . ""}}">{{.}}</a> {{else}}<span class="muted">–</span>{{end}}</td>
+<td data-label="Labels">{{range $key, $value := .Labels}}<code class="chip">{{$key}}={{$value}}</code> {{else}}<span class="muted">–</span>{{end}}</td>
+<td data-label="Running jobs">{{if .Concurrency}}<progress max="{{.Concurrency}}" value="{{.Active}}"></progress> {{.Active}} of {{.Concurrency}} slots{{else}}{{.Active}}{{end}}</td>
+<td data-label="Last seen">{{template "time" ($.Moment .LastSeen)}}</td>
+</tr>
+{{end}}</tbody>
+</table></div>
+{{else}}<p class="empty">No workers seen recently. A worker appears here once it asks for jobs.</p>{{end}}
+{{end}}

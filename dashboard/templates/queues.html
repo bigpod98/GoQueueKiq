@@ -1,0 +1,18 @@
+{{define "content"}}
+<h1>Queues</h1>
+{{if .Data}}
+<div class="panel"><table class="even">
+<thead><tr><th scope="col">Queue</th><th scope="col" class="num">Waiting jobs</th><th scope="col" class="num">Oldest has waited</th><th scope="col">Status</th>{{if .Token}}<th scope="col"><span class="visually-hidden">Change</span></th>{{end}}</tr></thead>
+<tbody>
+{{range $q := .Data}}<tr id="queue-{{.Name}}">
+<th scope="row"><a href="{{$.Jobs "pending" .Name ""}}">{{.Name}}</a></th>
+<td class="num" data-label="Waiting jobs">{{number .Pending}}</td>
+<td class="num" data-label="Oldest has waited">{{if .Pending}}{{span .LatencySeconds}}{{else}}<span class="muted">–</span>{{end}}</td>
+<td data-label="Status">{{if .Paused}}<span class="badge paused">Paused</span>{{with .PausedAt}} <span class="muted nowrap">{{($.Moment .).Distance}}</span>{{end}}{{else}}<span class="badge open">Open</span>{{end}}</td>
+{{if $.Token}}<td class="actions">{{with .Action}}<form method="post" action="{{$.Path "queues" $q.Name (print .)}}"><input type="hidden" name="{{$.FormField}}" value="{{$.Token}}"><button aria-label="{{if eq . "pause"}}Pause{{else}}Resume{{end}} {{$q.Name}}">{{if eq . "pause"}}Pause{{else}}Resume{{end}}</button></form>{{end}}</td>{{end}}
+</tr>
+{{end}}</tbody>
+</table></div>
+<p class="muted">Pausing stops new claims on every server and worker. Running jobs finish normally and new jobs are still accepted.</p>
+{{else}}<p class="empty">No queues yet. A queue appears here with its first job.</p>{{end}}
+{{end}}

@@ -1,0 +1,26 @@
+{{define "content"}}
+<h1>Overview</h1>
+{{if .Data.Stats.Quarantined}}<p class="notice bad"><strong>{{number .Data.Stats.Quarantined}} damaged job record{{if ne .Data.Stats.Quarantined 1}}s{{end}} in quarantine.</strong> These jobs will not run until a storage operator inspects them.</p>{{end}}
+<ul class="tiles">
+{{range .Data.States}}<li><a class="tile {{.}}" href="{{$.Jobs . "" ""}}"><span class="name">{{label .}}</span><span class="figure">{{number (index $.Data.Stats.States .)}}</span></a></li>
+{{end}}</ul>
+<dl class="totals">
+<div><dt>Attempts finished</dt><dd>{{number .Data.Stats.Processed}}</dd></div>
+<div><dt>Attempts failed</dt><dd>{{number .Data.Stats.Failed}}</dd></div>
+<div><dt>Deferrals</dt><dd>{{number .Data.Stats.Deferred}}</dd></div>
+</dl>
+<div class="heading"><h2>Queue latency</h2>{{if gt .Data.Known (len .Data.Queues)}}<a href="{{.Path "queues"}}">All {{number .Data.Known}} queues</a>{{end}}</div>
+{{if .Data.Queues}}
+<div class="panel"><table>
+<thead><tr><th scope="col">Queue</th><th scope="col" class="num">Waiting jobs</th><th scope="col" class="num">Oldest has waited</th><th scope="col">Status</th></tr></thead>
+<tbody>
+{{range .Data.Queues}}<tr>
+<th scope="row"><a href="{{$.Jobs "pending" .Name ""}}">{{.Name}}</a></th>
+<td class="num" data-label="Waiting jobs">{{number .Pending}}</td>
+<td class="num" data-label="Oldest has waited">{{if .Pending}}{{span .LatencySeconds}}{{else}}<span class="muted">–</span>{{end}}</td>
+<td data-label="Status">{{if .Paused}}<span class="badge paused">Paused</span>{{else}}<span class="badge open">Open</span>{{end}}</td>
+</tr>
+{{end}}</tbody>
+</table></div>
+{{else}}<p class="empty">No queues yet. A queue appears here with its first job.</p>{{end}}
+{{end}}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,6 +97,38 @@ func (h *Handler) auth(role Role, next authedHandler) http.HandlerFunc {
 		}
 		next(w, r, credential)
 	}
+}
+
+// RequireAdmin serves next only to admins with access to every queue, for
+// pages that people open in a browser. They sign in with HTTP Basic
+// authentication: the credential ID is the user name and its token the
+// password. Escape colons in the ID as %3A. To get the verified ID, apply
+// url.PathUnescape to the user name from Request.BasicAuth. Browsers
+// attach these credentials to requests from other sites too, so next must
+// protect its changes against cross-site request forgery.
+func (h *Handler) RequireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		username, token, _ := r.BasicAuth()
+		id, err := url.PathUnescape(username)
+		credential := h.credentials.Authenticate(token)
+		signedIn := err == nil && credential != nil && credential.ID == id
+		if signedIn && credential.Has(RoleAdmin) && !credential.Restricted() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		if signedIn {
+			http.Error(w, "This credential needs the admin role and access to every queue.", http.StatusForbidden)
+			return
+		}
+		// A browser first asks without credentials to learn that it needs
+		// them, which is no failure.
+		if r.Header.Get("Authorization") != "" {
+			h.logAuthenticationFailure(r)
+		}
+		w.Header().Set("WWW-Authenticate", `Basic realm="GoQueueKiq", charset="UTF-8"`)
+		http.Error(w, "Sign in with a credential ID and its token.", http.StatusUnauthorized)
+	})
 }
 
 const authLogInterval = time.Minute

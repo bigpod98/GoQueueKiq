@@ -1,0 +1,38 @@
+{{define "content"}}
+<h1>Jobs</h1>
+<nav class="tabs" aria-label="Job states">
+{{range .Data.States}}<a href="{{$.Jobs . $.Data.Queue ""}}"{{if eq . $.Data.State}} aria-current="page"{{end}}>{{label .}}{{if $.Data.Counts}} <span class="count">{{number (index $.Data.Counts .)}}</span>{{end}}</a>
+{{end}}</nav>
+<form class="filter" method="get" action="{{.Path "jobs"}}">
+<input type="hidden" name="state" value="{{.Data.State}}">
+<label for="queue">Queue</label>
+<input id="queue" name="queue" value="{{.Data.Queue}}" placeholder="All queues" autocomplete="off" autocapitalize="off" spellcheck="false">
+<button>Filter</button>
+{{if .Data.Queue}}<a href="{{.Jobs .Data.State "" ""}}">Show all queues</a>{{end}}
+</form>
+{{if .Data.Jobs}}
+<div class="panel"><table>
+<caption>{{label .Data.State}} jobs{{with .Data.Queue}} in {{.}}{{end}}, {{order .Data.State}}</caption>
+<thead><tr><th scope="col">Job</th><th scope="col">Queue</th><th scope="col" class="num">Attempt</th><th scope="col">{{when .Data.State}}</th><th scope="col">Detail</th></tr></thead>
+<tbody>
+{{range .Data.Jobs}}<tr>
+<th scope="row" class="job"><a href="{{$.Path "jobs" .ID}}"><bdi>{{.Title}}</bdi></a><span class="sub">{{if not .Typed}}{{.Type}} · {{end}}<code>{{.ID}}</code></span></th>
+<td data-label="Queue"><a href="{{$.Jobs $.Data.State .Queue ""}}">{{.Queue}}</a></td>
+<td class="num" data-label="Attempt">{{.Attempt}} of {{.MaxAttempts}}</td>
+<td data-label="{{when $.Data.State}}">{{with .When}}{{template "time" ($.Moment .)}}{{else}}<span class="muted">–</span>{{end}}</td>
+<td class="detail" data-label="Detail">
+{{- if and (eq .State "active") .CancelRequested}}<span class="badge paused">Cancelling</span> {{end}}
+{{- if and (eq .State "active") .Progress}}<progress max="100" value="{{percent .Progress.Fraction}}">{{percent .Progress.Fraction}}%</progress> {{percent .Progress.Fraction}}% {{with .Progress.Message}}<bdi class="clip">{{.}}</bdi>{{end}}
+{{- else if and (eq .State "deferred") .LastDeferral}}<code>{{.LastDeferral.Code}}</code> <bdi class="clip">{{.LastDeferral.Message}}</bdi>
+{{- else if and .LastError (ne .State "completed")}}<code>{{.LastError.Code}}</code> <bdi class="clip">{{.LastError.Message}}</bdi>
+{{- else if not .CancelRequested}}<span class="muted">–</span>{{end -}}
+</td>
+</tr>
+{{end}}</tbody>
+</table></div>
+{{else}}<p class="empty">{{if .Data.Cursor}}No more jobs on this page. They may have changed state since the previous page was loaded.{{else}}No {{.Data.State}} jobs{{with .Data.Queue}} in {{.}}{{end}}.{{end}}</p>{{end}}
+{{if or .Data.Cursor .Data.Next}}<nav class="pages" aria-label="Pages">
+{{if .Data.Cursor}}<a class="button" href="{{.Jobs .Data.State .Data.Queue ""}}">First page</a>{{end}}
+{{if .Data.Next}}<a class="button" rel="next" href="{{.Jobs .Data.State .Data.Queue .Data.Next}}">Next page</a>{{end}}
+</nav>{{end}}
+{{end}}
