@@ -43,12 +43,14 @@ semantics behind it.
 | `invalid_request` | 413 | Request body exceeds the configured limit |
 | `unauthorized` | 401 | Missing or unknown token |
 | `forbidden` | 403 | Role or queue not allowed |
-| `not_found` | 404 | No such job, or one on a queue this token may not see |
+| `not_found` | 404 | No such schedule or job, or a job on a queue this token may not see |
 | `lease_lost` | 409 | The lease is no longer live or the report conflicts with an earlier outcome |
 | `cancellation_requested` | 409 | Completion was rejected under a live matching lease because cancellation won; stop work and report failure to settle cancellation |
 | `not_terminal` | 409 | Only finished jobs can be deleted |
 | `not_retryable` | 409 | Only dead or cancelled jobs can be retried |
 | `unique_conflict` | 409 | Another unfinished job holds the unique key |
+| `schedule_busy` | 409 | The last job is unfinished and the schedule disallows overlap |
+| `schedule_changed` | 409 | A schedule action encountered a newer version. Inspect current state before repeating it |
 | `unavailable` | 503 | Backend, context, or response encoding failure, including an interrupted fetch during shutdown |
 
 The Go client's `Temporary` classifies transport/body-read failures, request
@@ -100,7 +102,7 @@ trusted application.
 | `producer` | Enqueue, get, find by unique key, list, cancel |
 | `worker` | Fetch, and heartbeat/complete/fail/defer its own leases |
 | `metrics` | `GET /metrics` |
-| `admin` | Everything, including retry, delete, queue pause and resume, queues, stats, workers |
+| `admin` | Everything, including retry, delete, schedules, queue pause and resume, queues, stats, workers |
 
 `queues` restricts a credential to exact names or prefixes ending in `*`.
 Ordinary job operations report other queues' jobs as `not_found`; listing
@@ -120,7 +122,7 @@ for their job-existence and queue-scope contract.
 
 ## Jobs
 
-Names (queues, job types, worker IDs, instances) are 1–128 letters, digits,
+Names (queues, job types, worker IDs, instances, schedules) are 1–128 letters, digits,
 `.`, `_`, `:`, or `-`, starting with a letter or digit. Labels and
 requirements are at most 16 pairs of 1–64 letters, digits, `.`, `_`, `/`, or
 `-`.
@@ -176,7 +178,9 @@ job returns to `pending`.
 
 Only `queue` and `type` are required. `args` accepts UTF-8 JSON up to
 `--args-limit` bytes (1 MiB) and 9,997 nested arrays or objects. Each array
-or object counts as one level, including the outermost. Omitted args are `null`. `maxAttempts` is
+or object counts as one level, including the outermost. Omitted args default
+to `null`. The Go client omits empty args for both enqueue and schedule
+registration. `maxAttempts` is
 1–1000 (omitted or 0 selects 25); `maxDeferrals` is 1–10000
 (omitted or 0 selects 100); `timeoutSeconds` is 0–604800 (0 means no limit).
 `uniqueKey`, when supplied and nonempty, must be printable valid UTF-8 and
@@ -524,6 +528,101 @@ fetched again or retried manually. A different operation under that lease,
 or any report after kiqd expired the lease, is `lease_lost`. Deleting or
 pruning the job removes its receipt; all four operations then return 404
 `not_found`, including repeats of previously accepted reports.
+
+## Recurring jobs
+
+Every schedule route requires `admin` with unrestricted queue access. Names
+are deployment-wide and an update can move future jobs to another queue.
+Scoped credentials receive 403 `forbidden`, even for their own queues.
+
+### Register or update
+
+`POST /v1/schedules` returns 200 with a schedule summary on creation,
+update or identical registration.
+
+```json
+{
+  "name": "staff-digest",
+  "cron": "0 8 * * 1-5",
+  "timeZone": "Europe/Ljubljana",
+  "skipMissed": false,
+  "allowOverlap": false,
+  "startPaused": false,
+  "job": {"queue": "mail", "type": "staff.digest", "args": {"group": 7},
+          "maxAttempts": 5, "maxDeferrals": 20, "timeoutSeconds": 300,
+          "requires": {"region": "eu"}}
+}
+```
+
+For a fixed interval, replace both cron fields with `intervalSeconds`.
+
+```json
+{"name":"cleanup","intervalSeconds":3600,"job":{"queue":"housekeeping","type":"cleanup"}}
+```
+
+- `name` follows the [name rule](#jobs). `job` follows [enqueue](#enqueue)
+  validation and defaults. Omit `runAt` and `uniqueKey`. Non-null run times
+  and nonempty unique keys are invalid. Jobs use the actual enqueue time.
+- Supply exactly one cadence. `intervalSeconds` is a whole number from
+  1 through 2147483647, measured from registration without drift.
+  `cron` is at most 512 bytes, with five space-separated numeric fields
+  for minute (0–59), hour (0–23), day of month (1–31), month (1–12)
+  and weekday (0–7, Sunday is 0 or 7). Use `*`, numbers, inclusive ranges
+  like `1-5`, comma lists, and steps on stars or ranges like `*/15` or
+  `8-18/2`. Steps run from the first value and must be positive and no
+  larger than the field's full range size. If both day fields differ
+  from plain `*`, either can match. Expressions must have an occurrence
+  in the next ten years. No seconds, aliases or named months or weekdays.
+- Cron accepts an IANA `timeZone` up to 128 bytes (default `UTC`).
+  Host-specific names such as `Local`, `localtime` and `posixrules` and the
+  alternate `posix/` and `right/` trees are rejected.
+  Nonexistent local minutes are skipped. A repeated minute
+  gives two distinct occurrences. Intervals take no zone.
+- All three booleans default to false. A tick coalesces overdue runs into
+  one enqueue. With `skipMissed` it skips the overdue period when the
+  stored next run is late by at least three maintenance intervals or five
+  seconds, whichever is longer (five seconds by default).
+  An unfinished last job skips the occurrence unless
+  `allowOverlap` is true. Both skips advance to a future occurrence.
+- `startPaused` applies only at creation. Re-registering keeps pause and
+  last-run history. A new cadence starts in the future. Other changes
+  preserve the next run. The last registration applied wins during a
+  rolling deploy. Omitted schedules persist until explicitly removed.
+  See [coordination and deployment](../docs/design.md#recurring-jobs).
+
+### List and control
+
+`GET /v1/schedules` returns 200 with all summaries ordered by name. Each
+successful POST returns one such summary directly. The summary omits
+job payloads. It contains `name`, `queue`, `type`, either `intervalSeconds`
+or `cron` and `timeZone`, and the booleans `skipMissed`, `allowOverlap`
+and `paused`. `nextRun` is present unless paused. `lastRun` and `lastJobId`
+appear after the first enqueue. They record the last actual enqueue time
+and job ID, including manual runs, even after job deletion.
+
+```json
+{"schedules":[{"name":"cleanup","queue":"housekeeping","type":"cleanup",
+  "intervalSeconds":3600,"skipMissed":false,"allowOverlap":false,"paused":false,
+  "nextRun":"2026-10-22T21:33:50Z","lastRun":"2026-10-22T20:33:50.123Z",
+  "lastJobId":"01a16551ef519f85521452c6e9ab304b"}]}
+```
+
+| Request | Successful effect |
+| --- | --- |
+| `POST /v1/schedules/{name}/pause` | Stop automatic enqueues. Existing jobs are unaffected |
+| `POST /v1/schedules/{name}/resume` | Start a new interval or wait for the next cron minute, without catching up paused time |
+| `POST /v1/schedules/{name}/run` | Enqueue now even while paused, preserving the automatic cursor |
+| `DELETE /v1/schedules/{name}` | Remove the registration and history, keeping existing jobs. Return 204 without a body |
+
+The three action POSTs require `{}` and return 200. Pause and resume are
+idempotent. A manual run honors overlap policy and can return 409
+`schedule_busy`. A separate request may enqueue another job. Inspect the
+last run before repeating after a lost response. An action or removal
+racing another change can return 409 `schedule_changed`. Storage retries of
+the original creation cannot restore a removed schedule. A separate HTTP
+registration can create the schedule again. A missing name
+returns 404 `not_found`. Invalid names, definitions and action bodies
+return 400 `invalid_request` without mutation.
 
 ## Queues
 

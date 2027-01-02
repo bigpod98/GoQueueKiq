@@ -188,11 +188,16 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	defer cancel()
 	var reader io.Reader
 	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
+		// kiqd measures raw JSON arguments. HTML escaping would expand
+		// characters such as '&' before it checks the byte limit.
+		var encoded bytes.Buffer
+		enc := json.NewEncoder(&encoded)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(body); err != nil {
 			return 0, &clientutil.RequestError{Err: err}
 		}
-		reader = bytes.NewReader(encoded)
+		encoded.Truncate(encoded.Len() - 1) // Drop Encode's trailing newline.
+		reader = &encoded
 	}
 	target := c.base.String() + path
 	if len(query) > 0 {

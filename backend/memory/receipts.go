@@ -8,8 +8,8 @@ import (
 	"github.com/bigpod98/GoQueueKiq/kiq"
 )
 
-// receipt is the original response of one enqueue or claim operation. It is
-// stored once and never changes until it expires.
+// receipt is the original response of an enqueue, claim or schedule
+// creation. It is stored once and never changes until it expires.
 type receipt struct {
 	key string
 	at  time.Time

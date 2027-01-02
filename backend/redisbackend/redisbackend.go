@@ -80,6 +80,7 @@ func New(client redis.UniversalClient, options Options) *Backend {
 		"enqueue": enqueueScript, "claim": claimScript, "heartbeat": heartbeatScript, "complete": completeScript,
 		"fail": failScript, "defer": deferScript, "cancel": cancelScript, "retry": retryScript, "lookup": lookupScript,
 		"delete": deleteScript, "tick": tickScript,
+		"schedule": scheduleScript, "changeSchedule": changeScheduleScript,
 		"workers": workersScript, "recordWorker": recordWorkerScript,
 		"reindex": reindexScript, "provenance": provenanceScript,
 		"pause": pauseScript, "resume": resumeScript, "queue": queueScript,
@@ -132,6 +133,10 @@ func (b *Backend) run(ctx context.Context, script string, args ...any) (any, err
 			return nil, backend.ErrNotTerminal
 		case "not_retryable":
 			return nil, backend.ErrNotRetryable
+		case "schedule_changed":
+			return nil, backend.ErrScheduleChanged
+		case "schedule_busy":
+			return nil, backend.ErrScheduleBusy
 		case "unique_conflict":
 			return nil, backend.ErrUniqueConflict
 		}

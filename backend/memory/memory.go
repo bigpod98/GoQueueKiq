@@ -21,6 +21,7 @@ import (
 type Backend struct {
 	mu         sync.Mutex
 	jobs       map[string]*kiq.Job
+	schedules  map[string]backend.ScheduleRecord
 	unique     map[string]string
 	queues     map[string]bool
 	paused     map[string]time.Time
@@ -61,6 +62,7 @@ type report struct {
 func New() *Backend {
 	return &Backend{
 		jobs:         map[string]*kiq.Job{},
+		schedules:    map[string]backend.ScheduleRecord{},
 		unique:       map[string]string{},
 		queues:       map[string]bool{},
 		paused:       map[string]time.Time{},
@@ -123,12 +125,18 @@ func (b *Backend) Enqueue(_ context.Context, job kiq.Job) (kiq.Job, bool, error)
 		}
 		b.unique[job.UniqueKey] = job.ID
 	}
+	stored := b.insert(job)
+	b.remember(key, job.CreatedAt, clone(stored), true)
+	return clone(stored), true, nil
+}
+
+// insert adds a fresh job and its indexes under b.mu.
+func (b *Backend) insert(job kiq.Job) *kiq.Job {
 	stored := clone(&job)
 	b.jobs[job.ID] = &stored
 	b.addIndex(&stored)
 	b.queues[job.Queue] = true
-	b.remember(key, job.CreatedAt, clone(&stored), true)
-	return clone(&stored), true, nil
+	return &stored
 }
 
 func (b *Backend) Claim(_ context.Context, claim backend.Claim) (kiq.Job, bool, error) {

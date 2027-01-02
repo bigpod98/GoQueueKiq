@@ -29,6 +29,12 @@ type integrationClient interface {
 	List(ctx context.Context, options client.ListOptions) (kiq.JobList, error)
 	Retry(ctx context.Context, id string) (kiq.Job, error)
 	Delete(ctx context.Context, id string) error
+	RegisterSchedule(ctx context.Context, req kiq.ScheduleRequest) (kiq.Schedule, error)
+	Schedules(ctx context.Context) ([]kiq.Schedule, error)
+	PauseSchedule(ctx context.Context, name string) (kiq.Schedule, error)
+	ResumeSchedule(ctx context.Context, name string) (kiq.Schedule, error)
+	RunSchedule(ctx context.Context, name string) (kiq.Schedule, error)
+	RemoveSchedule(ctx context.Context, name string) error
 	Queues(ctx context.Context) ([]kiq.QueueStats, error)
 	Queue(ctx context.Context, name string) (kiq.QueueStats, error)
 	PauseQueue(ctx context.Context, name string) (kiq.QueueStats, error)

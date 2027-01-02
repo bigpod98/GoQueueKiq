@@ -475,8 +475,18 @@ local function queuesummary(queue)
 end
 `
 
+// Both producer enqueues and schedule occurrences insert the same hash
+// and indexes after checking their respective operation identities.
+const insertJob = `
+local function insertJob(id, state, queue, runAt, first)
+  redis.call('HSET', jobkey(id), unpack(ARGV, first))
+  redis.call('SADD', p .. 'queues', queue)
+  index(id, state, runAt)
+end
+`
+
 // ARGV: prefix, id, uniqueKey, state, queue, runAt, createdAt, field/value pairs...
-const enqueueScript = `
+const enqueueScript = insertJob + `
 local id, key, state, queue, runAt = ARGV[2], ARGV[3], ARGV[4], ARGV[5], ARGV[6]
 local op, at = 'enqueue:' .. id, ARGV[7]
 local cached, err, hit = operationReplay(op, at)
@@ -490,11 +500,7 @@ if key ~= '' then
   if held then return remember(op, at, {0, redis.call('HGETALL', jobkey(held))}) end
   redis.call('SET', p .. 'unique:' .. key, id)
 end
-local fields = {}
-for i = 8, #ARGV do fields[#fields + 1] = ARGV[i] end
-redis.call('HSET', jobkey(id), unpack(fields))
-redis.call('SADD', p .. 'queues', queue)
-index(id, state, runAt)
+insertJob(id, state, queue, runAt, 8)
 return remember(op, at, {1, redis.call('HGETALL', jobkey(id))})
 `
 
@@ -1122,4 +1128,57 @@ for i = 4, #ARGV do
   end
 end
 return #ARGV - 3
+`
+
+// ARGV: prefix, name
+const scheduleScript = `
+local data = redis.call('HGET', p .. 'schedules', ARGV[2])
+if not data then return fail('not_found') end
+return {data, redis.call('HGET', p .. 'schedule:templates', ARGV[2])}
+`
+
+// ARGV: prefix, name, expected version, replacement JSON (empty to remove),
+// next run, template, check job ID, busy replacement JSON, busy next run,
+// creation key and time, optional job ID, state, queue, runAt, createdAt, field/value pairs...
+// Only the small metadata record passes through cjson. Job arguments stay opaque.
+const changeScheduleScript = insertJob + `
+local name, expected, data, due = ARGV[2], ARGV[3], ARGV[4], ARGV[5]
+local records, templates, times = p .. 'schedules', p .. 'schedule:templates', p .. 'schedule:due'
+local create, at = ARGV[10], ARGV[11]
+if create ~= '' then
+  local cached, err, hit = operationReplay(create, at)
+  if err then return fail(err) end
+  if hit then return cached end
+end
+local old = redis.call('HGET', records, name)
+if (old and cjson.decode(old).version ~= expected) or (not old and expected ~= '') then
+  return fail('schedule_changed')
+end
+if data == '' then
+  redis.call('HDEL', records, name)
+  redis.call('HDEL', templates, name)
+  redis.call('ZREM', times, name)
+  return 1
+end
+local apply = 1
+if ARGV[7] ~= '' then
+  local state = redis.call('HGET', jobkey(ARGV[7]), 'state')
+  if state and not terminal(state) and not quarantined(ARGV[7]) then
+    if ARGV[8] == '' then return fail('schedule_busy') end
+    data, due, apply = ARGV[8], ARGV[9], 0
+  end
+end
+if apply == 1 and ARGV[12] then
+  local id = ARGV[12]
+  local _, err, hit = operationReplay('enqueue:' .. id, ARGV[16])
+  if err then return fail(err) end
+  if hit or redis.call('EXISTS', jobkey(id)) == 1 then return fail('schedule_changed') end
+  insertJob(id, ARGV[13], ARGV[14], ARGV[15], 17)
+end
+redis.call('HSET', records, name, data)
+redis.call('HSET', templates, name, ARGV[6])
+if due == '' then redis.call('ZREM', times, name)
+else redis.call('ZADD', times, due, name) end
+if create ~= '' then return remember(create, at, apply) end
+return apply
 `

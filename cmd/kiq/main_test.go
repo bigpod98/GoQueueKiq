@@ -174,3 +174,47 @@ func TestPauseResumeCommands(t *testing.T) {
 		t.Fatalf("fetch after resume: %+v %v", lease, err)
 	}
 }
+
+func TestScheduleCommands(t *testing.T) {
+	url, engine := startServer(t)
+	call := func(command string, args ...string) string {
+		t.Helper()
+		got := kiqCLI(t, url, tokens["admin"], append([]string{command, "--allow-insecure-http"}, args...)...)
+		if got.code != 0 || !json.Valid([]byte(got.stdout)) {
+			t.Fatalf("%s: %+v", command, got)
+		}
+		return got.stdout
+	}
+	check := func(body string, paused bool) kiq.Schedule {
+		t.Helper()
+		var s kiq.Schedule
+		if err := json.Unmarshal([]byte(body), &s); err != nil || s.Name != "digest" || s.Paused != paused {
+			t.Fatalf("schedule: %s %v", body, err)
+		}
+		return s
+	}
+	s := check(call("schedule-register", "--queue", "q", "--type", "mail", "--args", `{"group":7}`,
+		"--require", "pool=mail", "--max-attempts", "2", "--cron", "0 7 * * 1-5", "--time-zone", "Europe/Berlin",
+		"--start-paused", "--skip-missed", "--allow-overlap", "digest"), true)
+	if s.TimeZone != "Europe/Berlin" || !s.SkipMissed || !s.AllowOverlap {
+		t.Fatalf("options: %+v", s)
+	}
+	check(call("schedule-resume", "digest"), false)
+	run := check(call("schedule-run", "digest"), false)
+	if job, err := engine.Get(t.Context(), run.LastJobID); err != nil || string(job.Args) != `{"group":7}` ||
+		job.MaxAttempts != 2 || job.Requires["pool"] != "mail" {
+		t.Fatalf("manual job: %+v %v", job, err)
+	}
+	check(call("schedule-pause", "digest"), true)
+	if s := check(call("schedule-register", "--queue", "q", "--type", "mail", "--interval-seconds", "60", "digest"), true); s.IntervalSeconds != 60 {
+		t.Fatalf("interval: %+v", s)
+	}
+	var schedules []kiq.Schedule
+	if err := json.Unmarshal([]byte(call("schedules")), &schedules); err != nil || len(schedules) != 1 || schedules[0].LastJobID != run.LastJobID {
+		t.Fatalf("list: %+v %v", schedules, err)
+	}
+	call("schedule-remove", "digest")
+	if remaining, err := engine.Schedules(t.Context()); err != nil || len(remaining) != 0 {
+		t.Fatalf("remove: %+v %v", remaining, err)
+	}
+}

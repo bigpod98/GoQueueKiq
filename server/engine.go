@@ -149,7 +149,20 @@ func (e *Engine) Enqueue(ctx context.Context, request kiq.EnqueueRequest) (kiq.E
 	if err := request.Validate(e.config.ArgsLimit); err != nil {
 		return kiq.EnqueueResponse{}, invalid("%s", err)
 	}
-	now := e.clock()
+	job := newJob(request, e.clock())
+	stored, created, err := e.backend.Enqueue(ctx, job)
+	if err != nil {
+		return kiq.EnqueueResponse{}, err
+	}
+	if created && stored.State == kiq.StatePending {
+		e.signal()
+	}
+	return kiq.EnqueueResponse{Job: stored, Created: created}, nil
+}
+
+// newJob supplies the same IDs, defaults and timestamps for regular
+// enqueues and schedule occurrences.
+func newJob(request kiq.EnqueueRequest, now time.Time) kiq.Job {
 	job := kiq.Job{
 		ID: kiq.NewID(now), Queue: request.Queue, Type: request.Type, Args: request.Args,
 		UniqueKey: request.UniqueKey, Requires: request.Requires, State: kiq.StatePending,
@@ -164,14 +177,7 @@ func (e *Engine) Enqueue(ctx context.Context, request kiq.EnqueueRequest) (kiq.E
 		job.RunAt = request.RunAt.UTC().Truncate(time.Millisecond)
 		job.State = kiq.StateScheduled
 	}
-	stored, created, err := e.backend.Enqueue(ctx, job)
-	if err != nil {
-		return kiq.EnqueueResponse{}, err
-	}
-	if created && stored.State == kiq.StatePending {
-		e.signal()
-	}
-	return kiq.EnqueueResponse{Job: stored, Created: created}, nil
+	return job
 }
 
 func leaseDuration(seconds int) (time.Duration, error) {
@@ -560,9 +566,13 @@ func (e *Engine) Tick(ctx context.Context) (backend.TickResult, error) {
 		WorkersBefore: now.Add(-e.config.WorkerTTL),
 		ReplayBefore:  now.Add(-24 * time.Hour),
 	})
-	if err == nil && (result.Promoted > 0 || result.Expired > 0) {
+	if err != nil {
+		return result, err
+	}
+	if result.Promoted > 0 || result.Expired > 0 {
 		e.signal()
 	}
+	result.Recurring, err = e.tickSchedules(ctx, now)
 	return result, err
 }
 
@@ -571,7 +581,16 @@ func (e *Engine) Tick(ctx context.Context) (backend.TickResult, error) {
 func (e *Engine) Run(ctx context.Context) {
 	ticker := time.NewTicker(e.config.TickInterval)
 	defer ticker.Stop()
+ticks:
 	for {
+		// With one-second schedules a little jitter around the regular
+		// one-second tick can put two occurrences in the same pass.
+		// Check schedules halfway through, without doubling lease,
+		// retention and other maintenance work.
+		var halfway <-chan time.Time
+		if e.config.TickInterval >= time.Second {
+			halfway = time.After(e.config.TickInterval / 2)
+		}
 		result, err := e.Tick(ctx)
 		switch {
 		case err != nil && ctx.Err() == nil:
@@ -579,10 +598,17 @@ func (e *Engine) Run(ctx context.Context) {
 		case result.Expired > 0:
 			e.log.Info("leases expired", "expired", result.Expired, "promoted", result.Promoted, "pruned", result.Pruned)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				continue ticks
+			case <-halfway:
+				if _, err := e.tickSchedules(ctx, e.clock()); err != nil && ctx.Err() == nil {
+					e.log.Error("schedule tick", "error", err)
+				}
+			}
 		}
 	}
 }
